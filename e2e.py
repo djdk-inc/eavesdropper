@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""End-to-end test of the installed app, one lane at a time, on real calls.
+
+  ./e2e.py --lane listen|zoom|meet|whatsapp [--lane ...] [--app PATH] [--wait SECONDS]
+
+For each lane the running app must do everything by itself: notice the call, record both sides (and film it
+when the lane's Record Video is on), transcribe, summarize, mix the full audio, write notes.md, and copy the
+meeting to My Drive/Eavesdropper/<lane>/. The script only makes the call happen and listens:
+
+  listen    fully automatic: Start Listening through --control, like the menu item.
+  zoom      start any Zoom call in the Zoom app (a meeting of your own is enough).
+  meet      open a Meet room in Chrome (meet.google.com/new; the pre-join screen is enough).
+  whatsapp  place a WhatsApp call in the WhatsApp app.
+
+Once the app has the call, the Mac says a short script out loud (the mic hears it); then hang up or close the
+tab. Every check reads the app's own report (--meetings, --inspect), never its container or the Drive folder,
+so the only permissions involved are Eavesdropper's. Prints one PASS/FAIL line per check and appends the
+scores to evals/e2e.jsonl. Exits 0 only if every lane passed.
+"""
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LANES = {  # lane -> (CallApp raw value, Drive folder, what to do)
+    "listen": ("Manual recording", "Start Listening", None),
+    "zoom": ("Zoom", "Zoom", "Start a Zoom call in the Zoom app"),
+    "meet": ("Google Meet", "Meet", "Open a Meet room in Chrome (meet.google.com/new; pre-join is enough)"),
+    "whatsapp": ("WhatsApp", "WhatsApp", "Place a WhatsApp call in the WhatsApp app"),
+}
+SCRIPT = ("Hello everyone, this is the Eavesdropper end to end test. "
+          "We decided to launch the garden project on March third. "
+          "Priya will send the budget spreadsheet to Marcus by Friday. "
+          "The open question is whether the warehouse lease renews in April.")
+FACTS = ["march", "budget", "priya", "marcus", "warehouse"]  # what good notes keep
+DRIVE_FILES = ["notes.md", "audio.m4a", "mic.m4a", "call.m4a", "meeting.json"]
+
+
+def words(text):
+    return re.findall(r"[a-z0-9']+", text.lower())
+
+
+class App:
+    def __init__(self, path):
+        self.binary = os.path.join(path, "Contents/MacOS/Eavesdropper")
+
+    def run(self, *args, timeout=600):
+        return subprocess.run([self.binary, *args], capture_output=True, text=True, timeout=timeout).stdout
+
+    def meetings(self):
+        return dict(line.split("\t", 1) for line in self.run("--meetings").splitlines() if "\t" in line)
+
+    def inspect(self, meeting_id):
+        out = self.run("--inspect", meeting_id).strip().splitlines()
+        return json.loads(out[-1]) if out else {}
+
+    def lane_video(self, app_name):
+        m = re.search(rf"lane   {re.escape(app_name)} record=(\w+) video=(\w+)", self.run("--probe"))
+        return m and m.group(2) == "true"
+
+    def active_call(self):
+        m = re.search(r"^call   (.+)$", self.run("--probe"), re.M)
+        return None if not m or m.group(1) == "none" else m.group(1)
+
+
+def wait_for(predicate, seconds, every=1):
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        found = predicate()
+        if found:
+            return found
+        time.sleep(every)
+    return None
+
+
+def test_lane(app, lane, wait):
+    app_name, drive_lane, ask = LANES[lane]
+    checks = []
+
+    def check(ok, name, evidence):
+        checks.append({"ok": bool(ok), "name": name, "evidence": evidence})
+        print(f"  {'PASS' if ok else 'FAIL'} {lane}: {name}  ({evidence})")
+
+    print(f"lane {lane}")
+    if app.active_call():
+        check(False, "no call already in progress", app.active_call())
+        return checks
+    before = set(app.meetings())
+    video = app.lane_video(app_name)
+    new = lambda: sorted(i for i in set(app.meetings()) - before if i.endswith(app_name))
+    if lane == "listen":
+        app.run("--control", "start")
+    else:
+        print(f"  → {ask} now; waiting up to {wait} s for Eavesdropper to notice…")
+    started = wait_for(new, wait if lane != "listen" else 15)
+    check(started, "the app noticed the call and started recording", started[-1] if started else "no new meeting")
+    if not started:
+        return checks
+    meeting_id = started[-1]
+    time.sleep(2)
+    subprocess.run(["say", "-r", "170", SCRIPT])
+    time.sleep(2)
+    if lane == "listen":
+        app.run("--control", "stop")
+    else:
+        print("  → hang up / close the tab now; waiting for the app to finish…")
+    done = wait_for(lambda: app.meetings().get(meeting_id) in ("done", "failed"), wait + 600, every=3)
+    # The meeting is "done" once transcribed; notes, mixed audio and the Drive copy follow right after.
+    report = wait_for(lambda: (lambda r: r if r.get("meeting", {}).get("drivePath") else None)(app.inspect(meeting_id)), 180, every=3) \
+        or app.inspect(meeting_id)
+    m = report.get("meeting", {})
+    check(done and report.get("status") == "done", "transcribed", f"status {report.get('status')} {m.get('error') or ''}".strip())
+    length = (datetime.fromisoformat(m["endedAt"].replace("Z", "+00:00")) - datetime.fromisoformat(m["startedAt"].replace("Z", "+00:00"))).total_seconds() if m.get("endedAt") else 0
+    for side in ("mic", "call", "audio"):
+        seconds = report.get(f"{side}_s", 0)
+        check(abs(seconds - length) < 2.5, f"{side} audio runs the whole meeting", f"{seconds:.1f} s of {length:.1f} s")
+    said = words(SCRIPT)
+    heard = set(words(" ".join(t["text"] for t in m.get("transcript", []))))
+    recall = sum(w in heard for w in said) / len(said)
+    check(recall >= 0.7, "transcript has what was said", f"{recall:.0%} of the script's words")
+    notes = (m.get("summary") or {}).get("text", "").lower()
+    facts = [f for f in FACTS if f in notes]
+    check(len(facts) >= 3, "summary written automatically, keeping the facts", f"{len(notes)} chars; facts {facts}")
+    has_video = report.get("video_file") == "video.mov"
+    if video:
+        ok = has_video and report.get("video_tracks") == 1 and report.get("audio_tracks") == 2 and abs(report.get("video_s", 0) - length) < 2.5
+        check(ok, "filmed: video.mov with picture and both sides", f"{report.get('video_file')} {report.get('video_s', 0):.1f} s, {report.get('video_tracks')} picture + {report.get('audio_tracks')} sound")
+    else:
+        check(not has_video, "not filmed (Record Video off)", report.get("video_file") or "no video")
+    drive = m.get("drivePath") or ""
+    expected = DRIVE_FILES + (["video.mov"] if video else [])
+    missing = [f for f in expected if f not in report.get("drive_files", [])]
+    check(f"/My Drive/Eavesdropper/{drive_lane}/{meeting_id}" in drive and not missing,
+          f"copied to My Drive/Eavesdropper/{drive_lane}/", drive.split("/My Drive/")[-1] + (f"; missing {missing}" if missing else ""))
+    return checks, {"meeting": meeting_id, "seconds": round(length, 1), "recall": round(recall, 3), "facts": len(facts), "video": has_video}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--lane", action="append", choices=list(LANES), required=True)
+    p.add_argument("--app", default="/Applications/Eavesdropper.app")
+    p.add_argument("--wait", type=int, default=180, help="seconds to wait for a call to start")
+    a = p.parse_args()
+    sys.stdout.reconfigure(line_buffering=True)
+    app = App(a.app)
+    version = app.run("--version").strip()
+    print(version)
+    failed = []
+    for lane in a.lane:
+        result = test_lane(app, lane, a.wait)
+        checks, scores = result if isinstance(result, tuple) else (result, {})
+        ok = all(c["ok"] for c in checks)
+        failed += [] if ok else [lane]
+        os.makedirs(os.path.join(HERE, "evals"), exist_ok=True)
+        with open(os.path.join(HERE, "evals/e2e.jsonl"), "a") as f:
+            f.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "version": version, "lane": lane,
+                                "pass": ok, "checks": sum(c["ok"] for c in checks), "of": len(checks), **scores}) + "\n")
+    print(f"E2E: {'PASS' if not failed else 'FAIL'} {len(a.lane) - len(failed)}/{len(a.lane)} lanes" + (f" (failed: {', '.join(failed)})" if failed else ""))
+    sys.exit(1 if failed else 0)
+
+
+if __name__ == "__main__":
+    main()

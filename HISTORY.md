@@ -2,6 +2,12 @@
 
 Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
 
+## Every call finishes itself, into Google Drive (2026-12-06)
+
+- **Nothing to remember.** After transcription the app summarizes on-device, mixes both sides into `audio.m4a` (the full audio for lanes that don't film), writes `notes.md` (notes then transcript), and copies the meeting to `My Drive/Eavesdropper/<Zoom|Meet|WhatsApp|Start Listening>/<id>/`. Recovery after a crash runs the same steps; `--finish` re-runs them.
+- **Drive by its desktop folder, not its API.** The recorder keeps no network entitlement: it writes into `~/Library/CloudStorage/GoogleDrive-*/My Drive` (a read-write sandbox exception) and Drive for desktop uploads. A copy is written to `<id>.saving` and renamed when whole, so Drive never uploads half a meeting under its real name. Recordings stay local too.
+- **Screen Recording is asked at launch** when any lane films (WhatsApp does by default), not when the first call starts.
+
 ## Permissions are Eavesdropper's, whoever runs it (2026-12-06)
 
 - **Command-line modes re-launch disclaimed.** macOS charges Microphone, Screen Recording, System Audio Recording and Automation to the *responsible* process: for a binary started from a shell, the terminal or agent that started it. So `fr1-live-test.py` run from Terminal or Claude asked *them* for screen recording. Any `--mode` now re-spawns itself with `responsibility_spawnattrs_setdisclaim` (the call LLDB and Chromium use); the copy doing the work is responsible for itself, so prompts and grants name Eavesdropper. The first copy relays stdio, signals and exit status; the worker `kill -9`s itself when the relay dies, so a forced-quit test still stops the recording mid-write.

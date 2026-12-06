@@ -49,7 +49,7 @@ install_app() {
     while pgrep -xq "$name"; do sleep 0.2; done
     rm -rf "/Applications/$name.app"
     ditto "$APP" "/Applications/$name.app"
-    open "/Applications/$name.app"
+    open "/Applications/$name.app" || { sleep 2; open "/Applications/$name.app"; } # LaunchServices can answer -600 right after a quit
     echo "installed /Applications/$name.app"
 }
 
