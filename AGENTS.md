@@ -77,6 +77,7 @@ Diagnostic modes on the built binary (`Eavesdropper.app/Contents/MacOS/Eavesdrop
 | `--recover` | Finishes interrupted meetings (what launch does) and prints the outcome |
 | `--summarize < meeting.json` | On-device notes for a saved meeting |
 | `--render [meeting id] > page.png` | A PNG of a meeting's page as the window shows it (layout checks, README screenshot) |
+| `--inspect <meeting id prefix \| newest>` | One JSON line about a saved meeting's files: status, transcript lines, each audio side's length, the video's file, length and track counts (`fr1-live-test.py` reads it) |
 | `--network-selftest` | Must report both targets blocked |
 | `--control start\|stop` | Tells the running app to Start or Stop Listening, exactly as the menu item does (local distributed notification; web pages can't send one) |
 
@@ -91,6 +92,7 @@ Diagnostic modes on the built binary (`Eavesdropper.app/Contents/MacOS/Eavesdrop
 | Summaries | macOS's built-in on-device model (`FoundationModels`, `SystemLanguageModel.default`): nothing to bundle, no network, works in the sandbox. It reads about 4,096 tokens at once, so transcripts are condensed in ~6,000-character parts first (`transcriptChunks`). Requests run one at a time, since parallel requests measured no faster |
 | Test speech | Kokoro-82M (Apache-2.0), a local neural TTS, for human-sounding test meetings; test-only, never bundled. Setup: `uv venv .venv --python 3.12 && uv pip install --python .venv/bin/python kokoro-onnx soundfile`, then `kokoro-v1.0.int8.onnx` (sha256 `6e742170…06cb`) and `voices-v1.0.bin` (sha256 `bca610b8…bf7d`) from github.com/thewh1teagle/kokoro-onnx release `model-files-v1.0` into `.models/kokoro/`. macOS `say` voices are too robotic to stand in for real meetings. Dialogues are in `test/dialogues.json` |
 | Live end-to-end test | Open a Meet room tab in Chrome (Meet's pre-join screen counts as a call) and play the test conversation in another Chrome tab. The app should record, transcribe and label it. The mic also records the room |
+| FR-1 live checks | `./fr1-live-test.py [--whatsapp] [--meet] [--window-ok]` checks each FR-1 acceptance line on the installed app and prints `PASS/FAIL/SKIP FR-1: <line>`, then `FR-1 LIVE: PASS n/n` or `FAIL`, and writes `fr1-live-result.json`. Without flags it needs no one at the Mac: version, lane defaults, filmed Start Listening merged into `video.mov`, crash recovery. `--whatsapp` and `--meet` ask you to place a call and hang up |
 | Live manual-recording test | `./live-test.py [--rounds N] [--seed N]` generates a fresh meeting per round (random dialogue and voices), drives the installed app through `--control`, plays it twice with a silent gap, and passes when the meeting is done, both recordings match its length, the call side is labeled and heard ≥80% of the words, and the two sides line up within 2 s. Run from Terminal or another app holding System Audio Recording, not from a process TCC attributes elsewhere |
 
 ## Shipping

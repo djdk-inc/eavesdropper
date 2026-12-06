@@ -268,6 +268,38 @@ if let i = args.firstIndex(of: "--record"), i + 3 < args.count, let pid = Int32(
     RunLoop.main.run()
 }
 
+/// `--inspect <meeting id prefix | newest>`: one JSON line about a saved meeting's files, for scripted checks:
+/// status, lines, each audio side's length, and the video's file, length and track counts.
+if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
+    Task {
+        let wanted = args[i + 1]
+        guard let meeting = store.all().first(where: { wanted == "newest" || $0.id.hasPrefix(wanted) }) else {
+            print("{}")
+            exit(1)
+        }
+        let folder = store.folder(for: meeting.id)
+        var report: [String: Any] = ["id": meeting.id, "app": meeting.app.rawValue, "status": meeting.status.rawValue,
+                                     "lines": meeting.transcript.count]
+        for side in ["mic", "call"] {
+            let file = recordingFile(folder, side)
+            if FileManager.default.fileExists(atPath: file.path), let length = try? await AVURLAsset(url: file).load(.duration) {
+                report["\(side)_s"] = length.seconds
+            }
+        }
+        if let video = videoFile(folder) {
+            let asset = AVURLAsset(url: video)
+            report["video_file"] = video.lastPathComponent
+            report["video_s"] = (try? await asset.load(.duration))?.seconds ?? 0
+            report["video_tracks"] = (try? await asset.loadTracks(withMediaType: .video))?.count ?? 0
+            report["audio_tracks"] = (try? await asset.loadTracks(withMediaType: .audio))?.count ?? 0
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])) ?? Data("{}".utf8)
+        print(String(decoding: json, as: UTF8.self))
+        exit(0)
+    }
+    RunLoop.main.run()
+}
+
 /// `--calendar [meeting URL]`: run the calendar helper and print which invite a call at that URL, now, would get.
 if let i = args.firstIndex(of: "--calendar") {
     let url = i + 1 < args.count ? URL(string: args[i + 1]) : nil

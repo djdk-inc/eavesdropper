@@ -45,5 +45,5 @@ Copy this block for each request. Give it the next free number.
   - A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.
   - The Transcripts window lists meetings grouped by lane, and a meeting with video has Play Video and Show Files buttons.
   - A WhatsApp call takes its title from a calendar invite only when the invite mentions WhatsApp; otherwise "WhatsApp call – <time>".
-- **Status:** in progress: landed on main and the offline checks pass; the live lines (and the first macOS compile of the recorder) wait on a Mac build (`./build.sh install`, allow Screen Recording, then a WhatsApp video call and a Meet call with Meet's Record Video on).
+- **Status:** in progress: landed on main and the offline checks pass; the live lines (and the first macOS compile of the recorder) wait on a Mac build (`./build.sh install`, allow Screen Recording, then `./fr1-live-test.py --whatsapp --meet`, which checks every line by name and ends `FR-1 LIVE: PASS n/n`; look at the Transcripts window and rerun with `--window-ok`).
 - **Source:** David, 2026-12-06, this session ("Eavesdropper").
