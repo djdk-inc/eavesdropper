@@ -279,5 +279,19 @@ expect(findEvent(in: events, app: .whatsapp, meetingKey: nil, at: at("2026-11-25
 expect(findEvent(in: events + [waInvite], app: .whatsapp, meetingKey: nil, at: at("2026-11-25T18:10:00Z"))?.title == "Call mum", "FR-1: WhatsApp invite matched")
 expect(Meeting(id: "w", app: .whatsapp, startedAt: at("2026-11-25T18:00:00Z"), meetingURL: nil).title.hasPrefix("WhatsApp call – "), "FR-1: WhatsApp timestamp title")
 
+// Google Drive: My Drive/Eavesdropper/<lane>/<meeting id>/
+let home = URL(fileURLWithPath: "/Users/me")
+let drive = myDrive(home: home, accounts: ["Dropbox", "GoogleDrive-me@example.com", ".DS_Store"])
+expect(drive?.path == "/Users/me/Library/CloudStorage/GoogleDrive-me@example.com/My Drive", "Drive: My Drive of the Google account")
+expect(myDrive(home: home, accounts: ["Dropbox"]) == nil, "Drive: not set up")
+var waMeeting = Meeting(id: "2026-12-06T120000 WhatsApp", app: .whatsapp, startedAt: Date(timeIntervalSince1970: 0), meetingURL: nil)
+expect(driveFolder(for: waMeeting, in: drive!).path.hasSuffix("My Drive/Eavesdropper/WhatsApp/2026-12-06T120000 WhatsApp"), "Drive: WhatsApp lane folder")
+expect([CallApp.zoom, .meet, .whatsapp, .manual].map(\.driveFolder) == ["Zoom", "Meet", "WhatsApp", "Start Listening"], "Drive: one folder per lane")
+waMeeting.endedAt = Date(timeIntervalSince1970: 600)
+waMeeting.summary = Summary(text: "## Summary\nWe agreed.", createdAt: Date())
+waMeeting.transcript = [TranscriptLine(start: 1, speaker: "You", text: "hi")]
+let page = notesMarkdown(waMeeting)
+expect(page.contains("## Summary\nWe agreed.") && page.contains("## Transcript") && page.contains("[00:01] You: hi") && page.contains("10 min"), "notes.md: notes then transcript")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

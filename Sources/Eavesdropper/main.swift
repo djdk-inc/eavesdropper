@@ -76,6 +76,7 @@ func recoverUnfinished(except current: String?) async {
             $0.status = result.status
             $0.error = result.error
         }
+        await finishMeeting(meeting.id)
     }
 }
 
@@ -242,6 +243,8 @@ if let i = args.firstIndex(of: "--listen-for"), i + 1 < args.count, let seconds 
             await recorder.videoWritten?.value
             meeting = await transcribeMeeting(meeting)
             try? store.save(meeting)
+            await finishMeeting(id)
+            meeting = store.load(id) ?? meeting
             print("meeting \(id) (\(meeting.status.rawValue))\(videoFile(store.folder(for: id)).map { ", video \($0.lastPathComponent)" } ?? "")")
             print(transcriptText(meeting.transcript))
             exit(meeting.status == .done ? 0 : 1)
@@ -269,6 +272,19 @@ if let i = args.firstIndex(of: "--record"), i + 3 < args.count, let pid = Int32(
     RunLoop.main.run()
 }
 
+/// `--finish <meeting id prefix | newest>`: what happens after every call, again: notes, full audio, notes.md,
+/// and the Google Drive copy (for meetings saved before this ran automatically, and for tests).
+if let i = args.firstIndex(of: "--finish"), i + 1 < args.count {
+    Task {
+        let wanted = args[i + 1]
+        guard let meeting = store.all().first(where: { wanted == "newest" || $0.id.hasPrefix(wanted) }) else { print("no meeting \(wanted)"); exit(1) }
+        await finishMeeting(meeting.id)
+        print("finished \(meeting.id)\(store.load(meeting.id)?.drivePath.map { " → \($0)" } ?? "")")
+        exit(0)
+    }
+    RunLoop.main.run()
+}
+
 /// `--meetings`: every saved meeting, newest first, one `<id>\t<status>` line each. Scripts ask the app (this and
 /// `--inspect`) instead of reading its container: macOS guards that as Eavesdropper's data, and would ask the
 /// terminal or agent running the script for access to it.
@@ -278,7 +294,8 @@ if args.contains("--meetings") {
 }
 
 /// `--inspect <meeting id prefix | newest>`: one JSON line about a saved meeting's files, for scripted checks:
-/// status, lines, each audio side's length, the video's file, length and track counts, and `meeting`, its meeting.json.
+/// status, lines, each audio file's length (mic, call, mixed audio), the video's file, length and track counts, the folder's
+/// `files`, the Google Drive copy's `drive_files`, and `meeting`, its meeting.json.
 if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
     Task {
         let wanted = args[i + 1]
@@ -289,11 +306,15 @@ if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
         let folder = store.folder(for: meeting.id)
         var report: [String: Any] = ["id": meeting.id, "app": meeting.app.rawValue, "status": meeting.status.rawValue,
                                      "lines": meeting.transcript.count]
-        for side in ["mic", "call"] {
+        for side in ["mic", "call", "audio"] {
             let file = recordingFile(folder, side)
             if FileManager.default.fileExists(atPath: file.path), let length = try? await AVURLAsset(url: file).load(.duration) {
                 report["\(side)_s"] = length.seconds
             }
+        }
+        report["files"] = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.sorted() ?? []
+        if let drive = meeting.drivePath {
+            report["drive_files"] = (try? FileManager.default.contentsOfDirectory(atPath: drive))?.sorted() ?? []
         }
         if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
            let saved = try? JSONSerialization.jsonObject(with: data) {
@@ -454,6 +475,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 $0.status = result.status
                 $0.error = result.error
             }
+            await finishMeeting(id)
+            list.reload()
         }
     }
 

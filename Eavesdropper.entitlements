@@ -19,6 +19,12 @@
         <string>com.brave.Browser</string>
         <string>com.apple.Safari</string>
     </array>
+    <!-- Copy finished meetings into Google Drive for desktop's folder (My Drive/Eavesdropper/<lane>/);
+         the Drive app uploads them, so the recorder still never touches the network. -->
+    <key>com.apple.security.temporary-exception.files.home-relative-path.read-write</key>
+    <array>
+        <string>/Library/CloudStorage/</string>
+    </array>
     <!-- Read (never write) the invite metadata the calendar helper hands over. -->
     <key>com.apple.security.temporary-exception.files.home-relative-path.read-only</key>
     <array>

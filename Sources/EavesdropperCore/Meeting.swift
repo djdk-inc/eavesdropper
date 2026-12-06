@@ -32,8 +32,10 @@ public struct Meeting: Codable, Identifiable, Sendable {
     public var status: Status
     public var error: String?
     public var transcript: [TranscriptLine] = []
-    /// Notes from the on-device model, made when asked.
+    /// Notes from the on-device model, made when the meeting is transcribed (and again when asked).
     public var summary: Summary?
+    /// The meeting's copy in Google Drive, once saved there.
+    public var drivePath: String?
 
     public init(id: String, app: CallApp, startedAt: Date, meetingURL: String?) {
         self.id = id
