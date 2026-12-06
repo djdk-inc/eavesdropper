@@ -21,9 +21,10 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-CONTAINER = os.path.expanduser("~/Library/Containers/com.djdk.eavesdropper/Data")
-STORE = os.path.join(CONTAINER, "Recordings/Eavesdropper")
-PREFS = os.path.join(CONTAINER, "Library/Preferences/com.djdk.eavesdropper")
+# Meetings are read through the app (--meetings, --inspect), never from its container: macOS guards that as
+# Eavesdropper's data and would ask whoever runs this script (Terminal, Claude) for access. The app's own
+# command-line modes re-launch themselves on Eavesdropper's permissions, so every prompt names Eavesdropper.
+PREFS = os.path.expanduser("~/Library/Containers/com.djdk.eavesdropper/Data/Library/Preferences/com.djdk.eavesdropper")
 
 LINES = {
     "detect": "A WhatsApp call in the Mac app (mic and speakers in use at once) is detected and recorded like a Zoom or Meet call; a voice note, which uses only one of them, is not.",
@@ -71,26 +72,28 @@ def video_ok(info, min_seconds, tolerance=1.5):
     return ok, f"{info.get('video_file')} {info.get('video_s', 0):.1f}s video, {info.get('video_tracks')} picture + {info.get('audio_tracks')} sound tracks, sides {sound:.1f}s"
 
 
-def folders():
-    return set(os.listdir(STORE)) if os.path.isdir(STORE) else set()
+def folders(binary):
+    out = run(binary, "--meetings")
+    if out.returncode:
+        sys.exit(f"--meetings failed: {out.stderr[-400:]}")
+    return {line.split("\t")[0] for line in out.stdout.splitlines() if line}
 
 
-def wait_for_call(suffix, before, seconds):
+def wait_for_call(binary, suffix, before, seconds):
     deadline = time.time() + seconds
     while time.time() < deadline:
-        new = sorted(d for d in folders() - before if d.endswith(suffix))
+        new = sorted(d for d in folders(binary) - before if d.endswith(suffix))
         if new:
             return new[-1]
         time.sleep(1)
     return None
 
 
-def wait_done(folder, seconds=600):
+def wait_done(binary, folder, seconds=600):
     deadline = time.time() + seconds
     while time.time() < deadline:
-        with open(os.path.join(STORE, folder, "meeting.json")) as f:
-            if json.load(f)["status"] in ("done", "failed"):
-                return True
+        if inspect(binary, folder).get("status") in ("done", "failed"):
+            return True
         time.sleep(2)
     return False
 
@@ -157,18 +160,18 @@ def main():
     report("PASS" if ok else "FAIL", "crash", f"killed -9 at 25 s, then --recover: {evidence}")
 
     if a.whatsapp:
-        before = folders()
+        before = folders(binary)
         input("Place a WhatsApp video call in the WhatsApp app on this Mac now (press Enter, then call; talk ~20 s, then hang up)… ")
-        folder = wait_for_call(" WhatsApp", before, 180)
+        folder = wait_for_call(binary, " WhatsApp", before, 180)
         report("PASS" if folder else "FAIL", "detect", folder or "no WhatsApp meeting within 3 min", "live call")
-        if folder and wait_done(folder):
+        if folder and wait_done(binary, folder):
             ok, evidence = video_ok(inspect(binary, folder), 5)
             report("PASS" if ok else "FAIL", "film", evidence, "WhatsApp windows")
             report("PASS" if ok else "FAIL", "merge", evidence, "WhatsApp")
-        before = folders()
+        before = folders(binary)
         input("Now record a ~10 s voice note in a WhatsApp chat (send or discard it), then press Enter… ")
         time.sleep(5)
-        stray = [d for d in folders() - before if d.endswith(" WhatsApp")]
+        stray = [d for d in folders(binary) - before if d.endswith(" WhatsApp")]
         report("PASS" if not stray else "FAIL", "detect", "no meeting made" if not stray else f"recorded {stray}", "voice note ignored")
     else:
         report("SKIP", "detect", "run with --whatsapp at the Mac", "live call")
@@ -177,10 +180,10 @@ def main():
         saved = pref("lane.meet.video")
         run("defaults", "write", PREFS, "lane.meet.video", "-bool", "true")
         try:
-            before = folders()
+            before = folders(binary)
             input("Open a Meet room in Chrome (pre-join is enough), stay ~20 s, then leave. Press Enter, then join… ")
-            folder = wait_for_call(" Google Meet", before, 180)
-            if folder and wait_done(folder):
+            folder = wait_for_call(binary, " Google Meet", before, 180)
+            if folder and wait_done(binary, folder):
                 ok, evidence = video_ok(inspect(binary, folder), 5)
                 report("PASS" if ok else "FAIL", "switches", f"Meet with Record Video switched on: {evidence}", "live switch")
             else:

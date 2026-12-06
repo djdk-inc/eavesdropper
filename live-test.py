@@ -26,7 +26,6 @@ import time
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-STORE = os.path.expanduser("~/Library/Containers/com.djdk.eavesdropper/Data/Recordings/Eavesdropper")
 KOKORO_PYTHON = os.path.join(HERE, ".venv/bin/python")
 # Kokoro's English voices (US a*, UK b*), minus the novelty ones (santa) and the whispery nicole.
 KOKORO_VOICES = ["af_heart", "af_bella", "af_sarah", "af_nova", "af_jessica", "af_river", "af_aoede",
@@ -56,16 +55,19 @@ def generate(rng, folder):
     return path, [text for _, text in dialogue], len(roles)
 
 
-def duration(path):
-    for line in run("afinfo", path).splitlines():
-        if line.startswith("estimated duration:"):
-            return float(line.split()[2])
-    raise RuntimeError(f"no duration for {path}")
+def inspect(binary, folder):
+    """The app's report on a meeting (--inspect): its meeting.json plus each side's length. Read through the app,
+    not its container, which macOS guards and would ask the terminal or agent running this for."""
+    return json.loads(run(binary, "--inspect", folder).strip().splitlines()[-1])
 
 
-def meeting(folder):
-    with open(os.path.join(STORE, folder, "meeting.json")) as f:
-        return json.load(f)
+def meeting(binary, folder):
+    return inspect(binary, folder)["meeting"]
+
+
+def manual_meetings(binary):
+    ids = (line.split("\t")[0] for line in run(binary, "--meetings").splitlines())
+    return {i for i in ids if i.endswith("Manual recording")}
 
 
 def parse(ts):
@@ -77,10 +79,10 @@ def record(app, audio, gap):
     binary = os.path.join(app, "Contents/MacOS/Eavesdropper")
     if "call   none" not in run(binary, "--probe"):
         sys.exit("a call is active; not recording over it")
-    before = set(os.listdir(STORE))
+    before = manual_meetings(binary)
     run(binary, "--control", "start")
     time.sleep(2)
-    new = [d for d in set(os.listdir(STORE)) - before if d.endswith("Manual recording")]
+    new = sorted(manual_meetings(binary) - before)
     if len(new) != 1:
         sys.exit(f"Start Listening made no recording (new folders: {new})")
     folder = new[0]
@@ -91,20 +93,21 @@ def record(app, audio, gap):
     time.sleep(2)
     run(binary, "--control", "stop")
     for _ in range(90):
-        if meeting(folder)["status"] in ("done", "failed"):
+        if meeting(binary, folder)["status"] in ("done", "failed"):
             return folder
         time.sleep(2)
     sys.exit(f"{folder}: still not transcribed after 3 minutes")
 
 
-def check(folder, spoken, voices):
-    m = meeting(folder)
+def check(binary, folder, spoken, voices):
+    report = inspect(binary, folder)
+    m = report["meeting"]
     problems = []
     if m["status"] != "done":
         problems.append(f"status {m['status']}: {m.get('error')}")
     length = (parse(m["endedAt"]) - parse(m["startedAt"])).total_seconds()
     for side in ("mic", "call"):
-        seconds = duration(os.path.join(STORE, folder, f"{side}.m4a"))
+        seconds = report.get(f"{side}_s", 0)
         print(f"  {side}: {seconds:.1f} s of {length:.1f} s")
         if abs(seconds - length) > 2:
             problems.append(f"{side} audio is {seconds:.1f} s, meeting ran {length:.1f} s")
@@ -160,7 +163,7 @@ def main():
         with tempfile.TemporaryDirectory() as tmp:
             audio, spoken, voices = (a.audio, None, None) if a.audio else generate(rng, tmp)
             folder = record(a.app, audio, a.gap)
-        problems = check(folder, spoken, voices)
+        problems = check(os.path.join(a.app, "Contents/MacOS/Eavesdropper"), folder, spoken, voices)
         print(f"  {'PASS' if not problems else 'FAIL'} {folder}")
         for problem in problems:
             print(f"    - {problem}")

@@ -2,6 +2,11 @@
 
 Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
 
+## Permissions are Eavesdropper's, whoever runs it (2026-12-06)
+
+- **Command-line modes re-launch disclaimed.** macOS charges Microphone, Screen Recording, System Audio Recording and Automation to the *responsible* process: for a binary started from a shell, the terminal or agent that started it. So `fr1-live-test.py` run from Terminal or Claude asked *them* for screen recording. Any `--mode` now re-spawns itself with `responsibility_spawnattrs_setdisclaim` (the call LLDB and Chromium use); the copy doing the work is responsible for itself, so prompts and grants name Eavesdropper. The first copy relays stdio, signals and exit status; the worker `kill -9`s itself when the relay dies, so a forced-quit test still stops the recording mid-write.
+- **Scripts read meetings through the app.** `~/Library/Containers/com.djdk.eavesdropper` is guarded as Eavesdropper's data: listing it from Claude fails ("Operation not permitted"), from Terminal it prompts. `--meetings` lists ids and status; `--inspect` now carries `meeting.json`.
+
 ## FR-1: Zoom, Meet and WhatsApp lanes, with video (2026-12-06)
 
 - **WhatsApp is detected by mic and speakers at once.** The WhatsApp app uses the mic alone to record a voice note and the speakers alone to play one; only a call uses both. Its bundle IDs are `net.whatsapp.WhatsApp` (native app) and `desktop.WhatsApp` (older Electron app), matched by prefix so helper processes count. WhatsApp Web in a browser can't make calls, so it isn't a route.

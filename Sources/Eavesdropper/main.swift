@@ -82,6 +82,7 @@ func recoverUnfinished(except current: String?) async {
 // MARK: - Command-line modes for checking pieces on their own
 
 let args = CommandLine.arguments
+claimOwnPermissions(args)
 
 /// `--recover`: finish every interrupted meeting and print the outcome.
 if args.contains("--recover") {
@@ -268,8 +269,16 @@ if let i = args.firstIndex(of: "--record"), i + 3 < args.count, let pid = Int32(
     RunLoop.main.run()
 }
 
+/// `--meetings`: every saved meeting, newest first, one `<id>\t<status>` line each. Scripts ask the app (this and
+/// `--inspect`) instead of reading its container: macOS guards that as Eavesdropper's data, and would ask the
+/// terminal or agent running the script for access to it.
+if args.contains("--meetings") {
+    for meeting in store.all() { print("\(meeting.id)\t\(meeting.status.rawValue)") }
+    exit(0)
+}
+
 /// `--inspect <meeting id prefix | newest>`: one JSON line about a saved meeting's files, for scripted checks:
-/// status, lines, each audio side's length, and the video's file, length and track counts.
+/// status, lines, each audio side's length, the video's file, length and track counts, and `meeting`, its meeting.json.
 if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
     Task {
         let wanted = args[i + 1]
@@ -285,6 +294,10 @@ if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
             if FileManager.default.fileExists(atPath: file.path), let length = try? await AVURLAsset(url: file).load(.duration) {
                 report["\(side)_s"] = length.seconds
             }
+        }
+        if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
+           let saved = try? JSONSerialization.jsonObject(with: data) {
+            report["meeting"] = saved
         }
         if let video = videoFile(folder) {
             let asset = AVURLAsset(url: video)
