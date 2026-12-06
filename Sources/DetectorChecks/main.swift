@@ -231,5 +231,53 @@ expect(silenceToInsert(written: 96_000, elapsed: 1.0, sampleRate: 48_000) == 0, 
 expect(silenceToInsert(written: 0, elapsed: 3600, sampleRate: 48_000) == 60 * 48_000, "one gap is capped at 60 s")
 expect(silenceToInsert(written: 0, elapsed: 0.5, sampleRate: 48_000) == 24_000, "late first buffer gets leading silence")
 
+// WhatsApp: the desktop app is in a call when it uses the mic and the speakers at once
+let waCall = detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")], tabURLs: noTabs)
+expect(waCall == Call(app: .whatsapp, processObjectIDs: [8, 9]), "WhatsApp call (mic and speakers)")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true)], tabURLs: noTabs) == nil, "WhatsApp voice note being recorded is not a call")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", output: true)], tabURLs: noTabs) == nil, "WhatsApp voice note playing is not a call")
+expect(detectCall(processes: [proc(8, "desktop.WhatsApp", input: true, output: true)], tabURLs: noTabs)?.app == .whatsapp, "older WhatsApp desktop app")
+
+// Lanes: each call app is its own lane, recorded and filmed per its switches
+expect(CallApp.lanes == [.zoom, .meet, .whatsapp, .manual], "lanes in menu order")
+expect(laneSettings(.zoom) { _ in nil } == LaneSettings(record: true, video: false), "Zoom: recorded, no video by default")
+expect(laneSettings(.meet) { _ in nil } == LaneSettings(record: true, video: false), "Meet: recorded, no video by default")
+expect(laneSettings(.whatsapp) { _ in nil } == LaneSettings(record: true, video: true), "WhatsApp: recorded with video by default")
+expect(laneSettings(.manual) { _ in nil } == LaneSettings(record: true, video: false), "Start Listening: no video by default")
+let stored = [laneKey(.zoom, .video): true, laneKey(.whatsapp, .video): false, laneKey(.meet, .record): false]
+expect(laneSettings(.zoom) { stored[$0] } == LaneSettings(record: true, video: true), "Zoom video switched on")
+expect(laneSettings(.whatsapp) { stored[$0] } == LaneSettings(record: true, video: false), "WhatsApp video switched off")
+expect(laneKey(.meet, .record) == "lane.meet.record" && laneKey(.whatsapp, .video) == "lane.whatsapp.video", "lane setting keys")
+let meetOff: (CallApp) -> Bool = { $0 != .meet }
+expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab] }, recording: meetOff) == nil, "Meet lane off: Meet call ignored")
+expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab, zoomWebTab] }, recording: meetOff)?.app == .zoom,
+       "Meet lane off: a Zoom tab in the same browser still counts")
+expect(detectCall(processes: [proc(1, "us.zoom.xos", input: true), proc(8, "net.whatsapp.WhatsApp", input: true, output: true)], tabURLs: noTabs,
+                  recording: { $0 != .zoom })?.app == .whatsapp, "Zoom lane off: WhatsApp still recorded")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true)], tabURLs: noTabs, recording: { $0 != .whatsapp }) == nil,
+       "WhatsApp lane off: call ignored")
+
+// Video: whose windows are filmed
+let zoomProcs = [proc(1, "us.zoom.xos", input: true), proc(2, "us.zoom.xos.helper")]
+expect(capturedApps(for: Call(app: .zoom, processObjectIDs: [1, 2]), processes: zoomProcs) == ["us.zoom"], "Zoom app: Zoom's windows")
+expect(capturedApps(for: Call(app: .meet, processObjectIDs: [2], meetingURL: meetTab), processes: [proc(2, "com.google.Chrome.helper", input: true)]) == ["com.google.Chrome"],
+       "Meet in Chrome: Chrome's windows, not its audio helper")
+expect(capturedApps(for: Call(app: .meet, processObjectIDs: [5], meetingURL: meetTab), processes: [proc(5, "com.apple.WebKit.GPU", input: true)]) == ["com.apple.Safari"],
+       "Meet in Safari: Safari's windows, not WebKit's")
+expect(capturedApps(for: waCall!, processes: [proc(8, "net.whatsapp.WhatsApp"), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")]) == ["net.whatsapp.WhatsApp"],
+       "WhatsApp: WhatsApp's windows")
+expect(capturedApps(for: Call(app: .manual, processObjectIDs: []), processes: []).isEmpty, "Start Listening: the whole screen")
+
+// Video: frame size keeps the aspect, fits 1920 wide, and stays even for the encoder
+expect(videoSize(width: 3024, height: 1964) == (1920, 1246), "Retina display scaled to 1920 wide (\(videoSize(width: 3024, height: 1964)))")
+expect(videoSize(width: 1280, height: 721) == (1280, 720), "small frame kept, rounded to even")
+expect(videoSize(width: 0, height: 0) == (2, 2), "empty frame never zero")
+
+// WhatsApp calls are titled from an invite only when it mentions WhatsApp, never from whatever meeting is on
+var waInvite = CalendarEvent(); waInvite.title = "Call mum"; waInvite.details = "WhatsApp"; waInvite.start = at("2026-11-25T18:00:00Z"); waInvite.end = at("2026-11-25T18:30:00Z")
+expect(findEvent(in: events, app: .whatsapp, meetingKey: nil, at: at("2026-11-25T18:30:00Z")) == nil, "WhatsApp call during an unrelated meeting: no invite")
+expect(findEvent(in: events + [waInvite], app: .whatsapp, meetingKey: nil, at: at("2026-11-25T18:10:00Z"))?.title == "Call mum", "WhatsApp invite matched")
+expect(Meeting(id: "w", app: .whatsapp, startedAt: at("2026-11-25T18:00:00Z"), meetingURL: nil).title.hasPrefix("WhatsApp call – "), "WhatsApp timestamp title")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
