@@ -2,6 +2,10 @@
 
 Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
 
+## Zoom and Meet record by default again, sound only (2026-12-06)
+
+- **David wants every call transcribed and summarized without thinking about it**, so Zoom and Meet record by default once more; Record Video stays off for them (sound, transcript and notes only), and switching Record Calls off still ignores a lane's calls (for an interview, say). Reverses "Zoom and Meet are off by default" below. `e2e.py` now tests both lanes with their switches at default: recorded, not filmed.
+
 ## Calls nobody spoke in aren't kept (2026-12-06)
 
 - **An outgoing WhatsApp call is a "call" while it rings** (WhatsApp holds the mic and speakers), so one nobody answered was saved: 41 s, ringing on the call side, an empty transcript, and a Drive copy. Now a transcribed call with no speech goes to the Trash instead, and never to Drive. Start Listening is kept either way, and so is any meeting whose transcription failed.

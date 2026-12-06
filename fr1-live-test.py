@@ -29,14 +29,14 @@ PREFS = os.path.expanduser("~/Library/Containers/com.djdk.eavesdropper/Data/Libr
 LINES = {
     "detect": "A WhatsApp call in the Mac app (mic and speakers in use at once) is detected and recorded like a Zoom or Meet call; a voice note, which uses only one of them, is not.",
     "switches": "Each lane (Zoom, Google Meet, WhatsApp, Start Listening) has its own switches in the menu bar menu: Record Calls and Record Video. Turning a lane's Record Calls off stops its calls being recorded.",
-    "defaults": "Defaults: Zoom and Meet are off (not recorded until their Record Calls is switched on; interviews happen there and recording one by default could pass for cheating), and record sound only once on; WhatsApp records sound and video (video on); Start Listening records sound only.",
+    "defaults": "Defaults: every lane records, transcribes and summarizes. Zoom and Meet record sound only (Record Video off); WhatsApp records sound and video (video on); Start Listening records sound only.",
     "film": "With video on, the call app's windows (the browser's for Meet or browser Zoom; the whole screen for Start Listening, minus Eavesdropper) are filmed with ScreenCaptureKit while the call lasts.",
     "merge": "After the call the meeting folder holds `video.mov`: the picture with both sides of the sound (your mic and the call), lined up; plus `mic.m4a` and `call.m4a` as before.",
     "crash": "A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.",
     "window": "The Transcripts window lists meetings grouped by lane, and a meeting with video has Play Video and Show Files buttons.",
     "title": "A WhatsApp call takes its title from a calendar invite only when the invite mentions WhatsApp; otherwise \"WhatsApp call – <time>\".",
 }
-DEFAULTS = {"zoom": (False, False), "meet": (False, False), "whatsapp": (True, True), "manual": (True, False)}
+DEFAULTS = {"zoom": (True, False), "meet": (True, False), "whatsapp": (True, True), "manual": (True, False)}
 NAMES = {"zoom": "Zoom", "meet": "Google Meet", "whatsapp": "WhatsApp", "manual": "Manual recording"}
 
 results = []
@@ -137,7 +137,7 @@ def main():
         video = pref(f"lane.{lane}.video") if pref(f"lane.{lane}.video") is not None else video
         if f"lane   {NAMES[lane]} record={str(record).lower()} video={str(video).lower()}" not in probe:
             wrong.append(lane)
-    changed = [k for k in (f"lane.{l}.{s}" for l in DEFAULTS for s in ("record", "video")) if pref(k) is not None]
+    changed = [k for k in (f"lane.{lane_id}.{s}" for lane_id in DEFAULTS for s in ("record", "video")) if pref(k) is not None]
     report("PASS" if not wrong else "FAIL", "defaults", f"--probe lanes match defaults{' (changed by you: ' + ', '.join(changed) + ')' if changed else ''}"
            + (f"; wrong: {', '.join(wrong)}" if wrong else ""))
     if "call   none" not in probe:

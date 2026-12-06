@@ -39,7 +39,7 @@ Copy this block for each request. Give it the next free number.
 - **Acceptance:**
   - A WhatsApp call in the Mac app (mic and speakers in use at once) is detected and recorded like a Zoom or Meet call; a voice note, which uses only one of them, is not.
   - Each lane (Zoom, Google Meet, WhatsApp, Start Listening) has its own switches in the menu bar menu: Record Calls and Record Video. Turning a lane's Record Calls off stops its calls being recorded.
-  - Defaults: Zoom and Meet are off (not recorded until their Record Calls is switched on; interviews happen there and recording one by default could pass for cheating), and record sound only once on; WhatsApp records sound and video (video on); Start Listening records sound only.
+  - Defaults: every lane records, transcribes and summarizes. Zoom and Meet record sound only (Record Video off); WhatsApp records sound and video (video on); Start Listening records sound only.
   - With video on, the call app's windows (the browser's for Meet or browser Zoom; the whole screen for Start Listening, minus Eavesdropper) are filmed with ScreenCaptureKit while the call lasts.
   - After the call the meeting folder holds `video.mov`: the picture with both sides of the sound (your mic and the call), lined up; plus `mic.m4a` and `call.m4a` as before.
   - A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.
