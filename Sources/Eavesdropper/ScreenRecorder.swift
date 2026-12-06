@@ -76,7 +76,7 @@ final class ScreenRecorder: NSObject, SCStreamOutput, SCStreamDelegate, @uncheck
             AVVideoCompressionPropertiesKey: [
                 AVVideoAverageBitRateKey: Int(Double(width * height) * Double(framesPerSecond) * 0.05),
                 AVVideoExpectedSourceFrameRateKey: framesPerSecond,
-            ],
+            ] as [String: Any],
         ])
         input.expectsMediaDataInRealTime = true
         guard writer.canAdd(input) else { throw ScreenRecorderError.writer("cannot add video input") }
