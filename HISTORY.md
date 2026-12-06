@@ -2,6 +2,10 @@
 
 Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
 
+## Zoom and Meet are off by default (2026-12-06)
+
+- **Interviews happen on Zoom and Meet**, and David doesn't want a recording made by default to look like cheating. Both lanes start with Record Calls off and are switched on from the menu; WhatsApp stays on, with video. `e2e.py` proves it on a real call: the call is ignored while the lane is at its default, then recorded once `--lane <id> record on` switches it (and the switch is put back after).
+
 ## Every call finishes itself, into Google Drive (2026-12-06)
 
 - **Nothing to remember.** After transcription the app summarizes on-device, mixes both sides into `audio.m4a` (the full audio for lanes that don't film), writes `notes.md` (notes then transcript), and copies the meeting to `My Drive/Eavesdropper/<Zoom|Meet|WhatsApp|Start Listening>/<id>/`. Recovery after a crash runs the same steps; `--finish` re-runs them.

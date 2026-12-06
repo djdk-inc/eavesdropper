@@ -13,7 +13,7 @@ func log(_ message: String) {
 let store = MeetingStore(root: FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Recordings/Eavesdropper", isDirectory: true))
 
-/// A lane's switches as the user set them in the menu, else its defaults (Zoom and Meet sound only, WhatsApp with video).
+/// A lane's switches as the user set them in the menu, else its defaults (Zoom and Meet off, WhatsApp sound and video).
 func lane(_ app: CallApp) -> LaneSettings {
     laneSettings(app) { UserDefaults.standard.object(forKey: $0) as? Bool }
 }
@@ -293,6 +293,24 @@ if let i = args.firstIndex(of: "--delete"), i + 1 < args.count {
             print("could not trash \(folder.path): \(error.localizedDescription)")
         }
     }
+    exit(0)
+}
+
+/// `--lane <zoom|meet|whatsapp|manual> <record|video> <on|off|default>`: flip a lane's switch, as the menu does
+/// (the running app sees it on its next poll), and print what it was before, for scripts to put it back.
+if let i = args.firstIndex(of: "--lane"), i + 3 < args.count {
+    guard let app = CallApp.lanes.first(where: { $0.laneID == args[i + 1] }), let which = LaneSwitch(rawValue: args[i + 2]),
+          ["on", "off", "default"].contains(args[i + 3]) else {
+        print("usage: --lane zoom|meet|whatsapp|manual record|video on|off|default"); exit(2)
+    }
+    let key = laneKey(app, which)
+    let before = (UserDefaults.standard.object(forKey: key) as? Bool).map { $0 ? "on" : "off" } ?? "default"
+    switch args[i + 3] {
+    case "default": UserDefaults.standard.removeObject(forKey: key)
+    case let value: UserDefaults.standard.set(value == "on", forKey: key)
+    }
+    UserDefaults.standard.synchronize()
+    print("\(key) was \(before), now \(args[i + 3])")
     exit(0)
 }
 

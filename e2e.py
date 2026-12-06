@@ -10,6 +10,9 @@ meeting to My Drive/Eavesdropper/<lane>/. The script only makes the call happen 
   listen    fully automatic: Start Listening through --control, like the menu item.
   zoom      start any Zoom call in the Zoom app (a meeting of your own is enough).
   meet      open a Meet room in Chrome (meet.google.com/new; the pre-join screen is enough).
+
+Zoom and Meet are off by default, so for them the script first checks the live call is NOT recorded, then
+switches the lane's Record Calls on (as the menu does, via --lane), checks it is, and puts the switch back.
   whatsapp  place a WhatsApp call in the WhatsApp app.
 
 Once the app has the call, the Mac says a short script out loud (the mic hears it); then hang up or close the
@@ -27,12 +30,13 @@ import time
 from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-LANES = {  # lane -> (CallApp raw value, Drive folder, what to do)
-    "listen": ("Manual recording", "Start Listening", None),
-    "zoom": ("Zoom", "Zoom", "Start a Zoom call in the Zoom app"),
-    "meet": ("Google Meet", "Meet", "Open a Meet room in Chrome (meet.google.com/new; pre-join is enough)"),
-    "whatsapp": ("WhatsApp", "WhatsApp", "Place a WhatsApp call in the WhatsApp app"),
+LANES = {  # lane -> (CallApp raw value, Drive folder, what to do, lane id for --lane)
+    "listen": ("Manual recording", "Start Listening", None, "manual"),
+    "zoom": ("Zoom", "Zoom", "Start a Zoom call in the Zoom app", "zoom"),
+    "meet": ("Google Meet", "Meet", "Open a Meet room in Chrome (meet.google.com/new; pre-join is enough)", "meet"),
+    "whatsapp": ("WhatsApp", "WhatsApp", "Place a WhatsApp call in the WhatsApp app", "whatsapp"),
 }
+OFF_BY_DEFAULT = {"zoom", "meet"}  # interviews happen there: never recorded until switched on
 SCRIPT = ("Hello everyone, this is the Eavesdropper end to end test. "
           "We decided to launch the garden project on March third. "
           "Priya will send the budget spreadsheet to Marcus by Friday. "
@@ -59,9 +63,23 @@ class App:
         out = self.run("--inspect", meeting_id).strip().splitlines()
         return json.loads(out[-1]) if out else {}
 
-    def lane_video(self, app_name):
+    def lane(self, app_name):
+        """(record, video) as the app sees them now."""
         m = re.search(rf"lane   {re.escape(app_name)} record=(\w+) video=(\w+)", self.run("--probe"))
-        return m and m.group(2) == "true"
+        return (m.group(1) == "true", m.group(2) == "true") if m else (False, False)
+
+    def switch(self, lane_id, setting, value):
+        """Flips a lane switch as the menu does; returns what it was (on, off or default)."""
+        return self.run("--lane", lane_id, setting, value).split(" was ")[1].split(",")[0]
+
+    def call_present(self, lane):
+        """The call app is in a call, whether or not its lane records it (from --probe's raw lines)."""
+        probe = self.run("--probe")
+        if lane == "zoom":
+            return re.search(r"^audio .* us\.zoom\S* input=true|^audio .* us\.zoom\S* .*output=true", probe, re.M)
+        if lane == "meet":
+            return "tab    chrome meet.google.com/" in probe and re.search(r"^audio .* com\.google\.Chrome\S* input=true", probe, re.M)
+        return None
 
     def active_call(self):
         m = re.search(r"^call   (.+)$", self.run("--probe"), re.M)
@@ -79,9 +97,17 @@ def wait_for(predicate, seconds, every=1):
 
 
 def test_lane(app, lane, wait):
-    app_name, drive_lane, ask = LANES[lane]
+    app_name, drive_lane, ask, lane_id = LANES[lane]
     checks = []
+    restore = {}
+    try:
+        return _test_lane(app, lane, wait, app_name, drive_lane, ask, lane_id, checks, restore)
+    finally:
+        for setting, value in restore.items():  # put the user's switches back, whatever happened
+            app.switch(lane_id, setting, value)
 
+
+def _test_lane(app, lane, wait, app_name, drive_lane, ask, lane_id, checks, restore):
     def check(ok, name, evidence):
         checks.append({"ok": bool(ok), "name": name, "evidence": evidence})
         print(f"  {'PASS' if ok else 'FAIL'} {lane}: {name}  ({evidence})")
@@ -91,11 +117,24 @@ def test_lane(app, lane, wait):
         check(False, "no call already in progress", app.active_call())
         return checks
     before = set(app.meetings())
-    video = app.lane_video(app_name)
     new = lambda: sorted(i for i in set(app.meetings()) - before if i.endswith(app_name))
+    if lane in OFF_BY_DEFAULT:
+        # Off by default: a real call is ignored until the lane is switched on.
+        restore["record"] = app.switch(lane_id, "record", "default")
+        print(f"  → {ask} now (keep it going until told to hang up); waiting up to {wait} s for it…")
+        present = wait_for(lambda: app.call_present(lane), wait)
+        check(present, "the call is up", "seen in --probe" if present else "no call within the wait")
+        if not present:
+            return checks
+        time.sleep(10)
+        check(not new() and app.lane(app_name)[0] is False, "off by default: the call is not recorded",
+              f"10 s into the call, no {app_name} meeting" if not new() else f"recorded {new()}")
+        app.switch(lane_id, "record", "on")
+        print(f"  → switched {app_name} Record Calls on (put back to '{restore['record']}' after)")
+    video = app.lane(app_name)[1]
     if lane == "listen":
         app.run("--control", "start")
-    else:
+    elif lane not in OFF_BY_DEFAULT:
         print(f"  → {ask} now; waiting up to {wait} s for Eavesdropper to notice…")
     started = wait_for(new, wait if lane != "listen" else 15)
     check(started, "the app noticed the call and started recording", started[-1] if started else "no new meeting")

@@ -29,14 +29,14 @@ PREFS = os.path.expanduser("~/Library/Containers/com.djdk.eavesdropper/Data/Libr
 LINES = {
     "detect": "A WhatsApp call in the Mac app (mic and speakers in use at once) is detected and recorded like a Zoom or Meet call; a voice note, which uses only one of them, is not.",
     "switches": "Each lane (Zoom, Google Meet, WhatsApp, Start Listening) has its own switches in the menu bar menu: Record Calls and Record Video. Turning a lane's Record Calls off stops its calls being recorded.",
-    "defaults": "Defaults: Zoom and Meet record sound only (video off); WhatsApp records sound and video (video on); Start Listening records sound only.",
+    "defaults": "Defaults: Zoom and Meet are off (not recorded until their Record Calls is switched on; interviews happen there and recording one by default could pass for cheating), and record sound only once on; WhatsApp records sound and video (video on); Start Listening records sound only.",
     "film": "With video on, the call app's windows (the browser's for Meet or browser Zoom; the whole screen for Start Listening, minus Eavesdropper) are filmed with ScreenCaptureKit while the call lasts.",
     "merge": "After the call the meeting folder holds `video.mov`: the picture with both sides of the sound (your mic and the call), lined up; plus `mic.m4a` and `call.m4a` as before.",
     "crash": "A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.",
     "window": "The Transcripts window lists meetings grouped by lane, and a meeting with video has Play Video and Show Files buttons.",
     "title": "A WhatsApp call takes its title from a calendar invite only when the invite mentions WhatsApp; otherwise \"WhatsApp call – <time>\".",
 }
-DEFAULTS = {"zoom": (True, False), "meet": (True, False), "whatsapp": (True, True), "manual": (True, False)}
+DEFAULTS = {"zoom": (False, False), "meet": (False, False), "whatsapp": (True, True), "manual": (True, False)}
 NAMES = {"zoom": "Zoom", "meet": "Google Meet", "whatsapp": "WhatsApp", "manual": "Manual recording"}
 
 results = []
@@ -177,22 +177,19 @@ def main():
         report("SKIP", "detect", "run with --whatsapp at the Mac", "live call")
 
     if a.meet:
-        saved = pref("lane.meet.video")
-        run("defaults", "write", PREFS, "lane.meet.video", "-bool", "true")
+        was = {s: run(binary, "--lane", "meet", s, "on").stdout.split(" was ")[1].split(",")[0] for s in ("record", "video")}
         try:
             before = folders(binary)
             input("Open a Meet room in Chrome (pre-join is enough), stay ~20 s, then leave. Press Enter, then join… ")
             folder = wait_for_call(binary, " Google Meet", before, 180)
             if folder and wait_done(binary, folder):
                 ok, evidence = video_ok(inspect(binary, folder), 5)
-                report("PASS" if ok else "FAIL", "switches", f"Meet with Record Video switched on: {evidence}", "live switch")
+                report("PASS" if ok else "FAIL", "switches", f"Meet with Record Calls and Record Video switched on: {evidence}", "live switch")
             else:
                 report("FAIL", "switches", "no Meet meeting finished within the wait", "live switch")
         finally:
-            if saved is None:
-                run("defaults", "delete", PREFS, "lane.meet.video")
-            else:
-                run("defaults", "write", PREFS, "lane.meet.video", "-bool", "true" if saved else "false")
+            for setting, value in was.items():
+                run(binary, "--lane", "meet", setting, value)
     else:
         report("SKIP", "switches", "run with --meet at the Mac", "live switch")
 

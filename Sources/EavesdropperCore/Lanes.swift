@@ -17,10 +17,12 @@ public extension CallApp {
     /// Every lane, in menu and window order. `.manual` is Start Listening, which is always recorded when asked.
     static let lanes: [CallApp] = [.zoom, .meet, .whatsapp, .manual]
 
-    /// Zoom and Meet record sound only; WhatsApp films its calls too.
+    /// Zoom and Meet are off until switched on (interviews happen there; recording one by default could pass
+    /// for cheating); WhatsApp records sound and video; Start Listening records sound when asked.
     var defaultLane: LaneSettings {
         switch self {
-        case .zoom, .meet, .manual: LaneSettings(record: true, video: false)
+        case .zoom, .meet: LaneSettings(record: false, video: false)
+        case .manual: LaneSettings(record: true, video: false)
         case .whatsapp: LaneSettings(record: true, video: true)
         }
     }
