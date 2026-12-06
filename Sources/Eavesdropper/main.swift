@@ -314,6 +314,39 @@ if let i = args.firstIndex(of: "--lane"), i + 3 < args.count {
     exit(0)
 }
 
+/// `--mic-probe <seconds> [--vp]`: the default input device and the mic's loudness once a second, as the recorder
+/// would capture it (`--vp`: with Apple voice processing on), to check capture while another app holds the mic.
+if let i = args.firstIndex(of: "--mic-probe"), i + 1 < args.count, let seconds = Int(args[i + 1]) {
+    let engine = AVAudioEngine()
+    if args.contains("--vp") { try engine.inputNode.setVoiceProcessingEnabled(true) }
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    let device = audioProperty(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, default: AudioObjectID(kAudioObjectUnknown))
+    print("input  \(audioStringProperty(device, kAudioObjectPropertyName) ?? "?") \(format)")
+    let lock = NSLock()
+    let channels = Int(format.channelCount)
+    nonisolated(unsafe) var squares = [Double](repeating: 0, count: channels)
+    nonisolated(unsafe) var frames = 0
+    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+        guard let data = buffer.floatChannelData else { return }
+        var sums = [Double](repeating: 0, count: channels)
+        for c in 0..<min(channels, Int(buffer.format.channelCount)) {
+            for f in 0..<Int(buffer.frameLength) { sums[c] += Double(data[c][f] * data[c][f]) }
+        }
+        lock.lock(); for c in 0..<channels { squares[c] += sums[c] }; frames += Int(buffer.frameLength); lock.unlock()
+    }
+    try engine.start()
+    for second in 1...seconds {
+        Thread.sleep(forTimeInterval: 1)
+        lock.lock()
+        let levels = squares.map { frames > 0 && $0 > 0 ? String(format: "%.0f", 20 * log10(($0 / Double(frames)).squareRoot())) : "-inf" }
+        let n = frames; squares = squares.map { _ in 0 }; frames = 0
+        lock.unlock()
+        print("mic    \(second)s \(n) frames, dB per channel: \(levels.joined(separator: " "))")
+    }
+    exit(0)
+}
+
 /// `--meetings`: every saved meeting, newest first, one `<id>\t<status>` line each. Scripts ask the app (this and
 /// `--inspect`) instead of reading its container: macOS guards that as Eavesdropper's data, and would ask the
 /// terminal or agent running the script for access to it.

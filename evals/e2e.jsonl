@@ -5,3 +5,5 @@
 {"at": "2026-12-06T21:22:16+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "meet", "pass": true, "checks": 11, "of": 11, "meeting": "2026-12-06T212119 Google Meet", "seconds": 45.0, "recall": 0.976, "facts": 5, "video": false}
 {"at": "2026-12-06T21:22:57+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "listen", "pass": true, "checks": 9, "of": 9, "meeting": "2026-12-06T212225 Manual recording", "seconds": 19.0, "recall": 0.976, "facts": 4, "video": false}
 {"at": "2026-12-06T21:25:35+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "zoom", "pass": true, "checks": 11, "of": 11, "meeting": "2026-12-06T212441 Zoom", "seconds": 41.0, "recall": 0.976, "facts": 5, "video": false}
+{"at": "2026-12-06T21:30:24+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "whatsapp", "pass": false, "checks": 0, "of": 1}
+{"at": "2026-12-06T21:32:10+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "whatsapp", "pass": false, "checks": 6, "of": 9, "meeting": "2026-12-06T213142 WhatsApp", "seconds": 27.0, "recall": 0.0, "facts": 0, "video": true}

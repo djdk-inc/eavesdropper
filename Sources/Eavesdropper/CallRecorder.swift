@@ -27,6 +27,18 @@ private func crashSafeFile(_ url: URL, _ format: AVAudioFormat) throws -> AVAudi
     )
 }
 
+/// The first channel of `buffer` as a one-channel buffer (`buffer` itself when it already is one), so a mic
+/// that shows up with several channels (a mic array, voice processing) still fits a mono file.
+func firstChannel(_ buffer: AVAudioPCMBuffer, as mono: AVAudioFormat) -> AVAudioPCMBuffer? {
+    if buffer.format.channelCount == 1, buffer.format.commonFormat == .pcmFormatFloat32, !buffer.format.isInterleaved { return buffer }
+    guard let source = buffer.floatChannelData?[0], !buffer.format.isInterleaved,
+          let copy = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
+          let target = copy.floatChannelData?[0] else { return nil }
+    target.update(from: source, count: Int(buffer.frameLength))
+    copy.frameLength = buffer.frameLength
+    return copy
+}
+
 /// An audio file kept on the wall clock: each buffer's host time says where it belongs, and frames the
 /// device skipped are written as silence (silenceToInsert). Used from one audio thread at a time.
 final class TimelineFile {
@@ -108,19 +120,31 @@ final class CallRecorder {
             log("call audio not recorded: \(error)")
         }
         do {
-            try startMic()
+            try startMic(voiceProcessing: call.app == .whatsapp)
         } catch {
             log("mic not recorded: \(error)")
         }
     }
 
-    private func startMic() throws {
+    /// Your mic, one channel. During a WhatsApp call macOS puts the built-in mic into its raw multi-mic mode
+    /// (3 channels, nearly silent to other apps); Apple voice processing (`voiceProcessing`) gets your voice back,
+    /// echo-cancelled, with other apps' sound ducked as little as macOS allows.
+    private func startMic(voiceProcessing: Bool) throws {
         let input = engine.inputNode
+        if voiceProcessing {
+            try input.setVoiceProcessingEnabled(true)
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        }
         let format = input.outputFormat(forBus: 0)
-        let file = TimelineFile(try crashSafeFile(folder.appendingPathComponent("mic.caf"), format), origin: origin)
+        guard let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1) else {
+            throw RecorderError.coreAudio("mic format", -1)
+        }
+        let file = TimelineFile(try crashSafeFile(folder.appendingPathComponent("mic.caf"), mono), origin: origin)
         micFile = file
+        log("mic: \(format.channelCount) ch at \(Int(format.sampleRate)) Hz\(voiceProcessing ? ", voice processing" : ""); recording channel 1")
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
-            do { try file.write(buffer, hostTime: when.isHostTimeValid ? when.hostTime : nil) } catch { log("mic write: \(error)") }
+            guard let first = firstChannel(buffer, as: mono) else { return }
+            do { try file.write(first, hostTime: when.isHostTimeValid ? when.hostTime : nil) } catch { log("mic write: \(error)") }
         }
         try engine.start()
     }
