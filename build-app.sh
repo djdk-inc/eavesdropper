@@ -54,8 +54,8 @@ $4
 PLIST
 }
 plist com.djdk.eavesdropper Eavesdropper Eavesdropper '    <key>LSUIElement</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>Eavesdropper records your side of Zoom and Meet calls.</string>
-    <key>NSAudioCaptureUsageDescription</key><string>Eavesdropper records the sound of Zoom and Meet calls.</string>
+    <key>NSMicrophoneUsageDescription</key><string>Eavesdropper records your side of Zoom, Meet and WhatsApp calls.</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Eavesdropper records the sound of Zoom, Meet and WhatsApp calls.</string>
     <key>NSAppleEventsUsageDescription</key><string>Eavesdropper checks your browser tabs for a Meet or Zoom meeting.</string>' \
     > "$app/Contents/Info.plist"
 plist com.djdk.eavesdropper.calendar "Eavesdropper Calendar" EavesdropperCalendar '    <key>LSBackgroundOnly</key><true/>' \

@@ -13,6 +13,16 @@ func log(_ message: String) {
 let store = MeetingStore(root: FileManager.default.homeDirectoryForCurrentUser
     .appendingPathComponent("Recordings/Eavesdropper", isDirectory: true))
 
+/// A lane's switches as the user set them in the menu, else its defaults (Zoom and Meet off, WhatsApp sound and video).
+func lane(_ app: CallApp) -> LaneSettings {
+    laneSettings(app) { UserDefaults.standard.object(forKey: $0) as? Bool }
+}
+
+/// The apps to film for a call starting now, or nil when its lane's video is off.
+func filmedApps(for call: Call) -> [String]? {
+    lane(call.app).video ? capturedApps(for: call, processes: audioProcesses()) : nil
+}
+
 /// The URL of the call: the meeting tab for browser calls; for the Zoom app, the
 /// zoom.us/j/<id> tab the calendar link opened before handing off to the app.
 func meetingURL(for call: Call) -> URL? {
@@ -46,6 +56,7 @@ func transcribeMeeting(_ meeting: Meeting) async -> Meeting {
         meeting.status = .failed
         meeting.error = "\(error)"
     }
+    do { try await finishVideo(folder) } catch { log("kept screen.mov unmerged: \(error)") }
     log("transcript: \(meeting.transcript.count) lines, \(meeting.status.rawValue)")
     return meeting
 }
@@ -65,12 +76,30 @@ func recoverUnfinished(except current: String?) async {
             $0.status = result.status
             $0.error = result.error
         }
+        await finishMeeting(meeting.id)
     }
 }
 
 // MARK: - Command-line modes for checking pieces on their own
 
 let args = CommandLine.arguments
+claimOwnPermissions(args)
+
+/// `--mic-helper <folder> <origin host time>`: the voice-processed mic of a WhatsApp call (MicHelper), run by the
+/// recorder in its own process; prints "ready" once recording and stops on SIGTERM.
+if let i = args.firstIndex(of: "--mic-helper"), i + 2 < args.count, let origin = UInt64(args[i + 2]) {
+    let mic = try MicRecorder(folder: URL(fileURLWithPath: args[i + 1]), origin: origin, voiceProcessing: true)
+    print("ready")
+    fflush(stdout)
+    signal(SIGTERM, SIG_IGN)
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    stop.setEventHandler {
+        mic.stop()
+        exit(0)
+    }
+    stop.resume()
+    RunLoop.main.run()
+}
 
 /// `--recover`: finish every interrupted meeting and print the outcome.
 if args.contains("--recover") {
@@ -96,7 +125,12 @@ if args.contains("--probe") {
             print("tab    \(browser.rawValue) \(url.host ?? "")\(url.path)")
         }
     }
-    let call = detectCall(processes: audioProcesses(), tabURLs: openTabURLs)
+    for app in CallApp.lanes {
+        let settings = lane(app)
+        print("lane   \(app.rawValue) record=\(settings.record) video=\(settings.video)")
+    }
+    let call = detectCall(processes: audioProcesses(), tabURLs: openTabURLs) { lane($0).record }
+    if let call { print("film   \(lane(call.app).video ? capturedApps(for: call, processes: audioProcesses()).joined(separator: ", ") : "off")") }
     print("call   \(call.map { "\($0.app.rawValue) (\($0.processObjectIDs.count) audio processes)" } ?? "none")")
     exit(0)
 }
@@ -209,21 +243,25 @@ if let i = args.firstIndex(of: "--control"), i + 1 < args.count {
     exit(0)
 }
 
-/// `--listen-for <seconds>`: what Start Listening does, headless: record everything the Mac plays plus
-/// the mic for that long, then transcribe, save the meeting, and print its id and transcript.
+/// `--listen-for <seconds> [--video]`: what Start Listening does, headless: record everything the Mac plays plus
+/// the mic (and with `--video`, the screen) for that long, then transcribe, save the meeting, and print its id and transcript.
 if let i = args.firstIndex(of: "--listen-for"), i + 1 < args.count, let seconds = Double(args[i + 1]) {
     let now = Date()
     let id = "\(now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))) \(CallApp.manual.rawValue)"
     var meeting = Meeting(id: id, app: .manual, startedAt: now, meetingURL: nil)
     try store.save(meeting)
-    let recorder = try CallRecorder(call: Call(app: .manual, processObjectIDs: []), folder: store.folder(for: id))
+    let recorder = try CallRecorder(call: Call(app: .manual, processObjectIDs: []), folder: store.folder(for: id),
+                                    video: args.contains("--video") ? [] : nil)
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
         recorder.stop()
         meeting.endedAt = Date()
         Task {
+            await recorder.videoWritten?.value
             meeting = await transcribeMeeting(meeting)
             try? store.save(meeting)
-            print("meeting \(id) (\(meeting.status.rawValue))")
+            await finishMeeting(id)
+            meeting = store.load(id) ?? meeting
+            print("meeting \(id) (\(meeting.status.rawValue))\(videoFile(store.folder(for: id)).map { ", video \($0.lastPathComponent)" } ?? "")")
             print(transcriptText(meeting.transcript))
             exit(meeting.status == .done ? 0 : 1)
         }
@@ -231,14 +269,151 @@ if let i = args.firstIndex(of: "--listen-for"), i + 1 < args.count, let seconds 
     RunLoop.main.run()
 }
 
-/// `--record <pid> <seconds> <folder>`: record one process's sound plus the mic, as during a call.
+/// `--record <pid> <seconds> <folder> [--video] [--vp]`: record one process's sound plus the mic, as during a call,
+/// and print each side's length and loudness; `--video` films that app's windows too, `--vp` uses voice processing.
 if let i = args.firstIndex(of: "--record"), i + 3 < args.count, let pid = Int32(args[i + 1]), let seconds = Double(args[i + 2]) {
     let ids = audioProcesses().filter { $0.pid == pid }.map(\.objectID)
     guard !ids.isEmpty else { print("pid \(pid) has no audio"); exit(1) }
-    let recorder = try CallRecorder(call: Call(app: .zoom, processObjectIDs: ids), folder: URL(fileURLWithPath: args[i + 3]))
+    let call = Call(app: .zoom, processObjectIDs: ids)
+    let owner = audioProcesses().first { $0.pid == pid }.map { [$0.bundleID] } ?? []
+    let recorder = try CallRecorder(call: call, folder: URL(fileURLWithPath: args[i + 3]), video: args.contains("--video") ? owner : nil,
+                                    voiceProcessing: args.contains("--vp"))
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
         recorder.stop()
-        print("recorded to \(recorder.folder.path)")
+        Task {
+            await recorder.videoWritten?.value
+            print("recorded to \(recorder.folder.path)")
+            for side in ["mic", "call"] {
+                let file = recordingFile(recorder.folder, side)
+                let length = (try? AVAudioFile(forReading: file)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? 0
+                print("\(side)   \(String(format: "%.1f", length)) s, \(loudness(file).map { String(format: "%.0f dB", $0) } ?? "?")")
+            }
+            exit(0)
+        }
+    }
+    RunLoop.main.run()
+}
+
+/// `--finish <meeting id prefix | newest>`: what happens after every call, again: notes, full audio, notes.md,
+/// and the Google Drive copy (for meetings saved before this ran automatically, and for tests).
+if let i = args.firstIndex(of: "--finish"), i + 1 < args.count {
+    Task {
+        let wanted = args[i + 1]
+        guard let meeting = store.all().first(where: { wanted == "newest" || $0.id.hasPrefix(wanted) }) else { print("no meeting \(wanted)"); exit(1) }
+        await finishMeeting(meeting.id)
+        print("finished \(meeting.id)\(store.load(meeting.id)?.drivePath.map { " → \($0)" } ?? "")")
+        exit(0)
+    }
+    RunLoop.main.run()
+}
+
+/// `--delete <meeting id>`: moves a meeting's folder, and its Google Drive copy, to the Trash.
+if let i = args.firstIndex(of: "--delete"), i + 1 < args.count {
+    guard let meeting = store.load(args[i + 1]) else { print("no meeting \(args[i + 1])"); exit(1) }
+    for folder in [store.folder(for: meeting.id)] + (meeting.drivePath.map { [URL(fileURLWithPath: $0)] } ?? []) {
+        do { try FileManager.default.trashItem(at: folder, resultingItemURL: nil); print("trashed \(folder.path)") } catch {
+            print("could not trash \(folder.path): \(error.localizedDescription)")
+        }
+    }
+    exit(0)
+}
+
+/// `--lane <zoom|meet|whatsapp|manual> <record|video> <on|off|default>`: flip a lane's switch, as the menu does
+/// (the running app sees it on its next poll), and print what it was before, for scripts to put it back.
+if let i = args.firstIndex(of: "--lane"), i + 3 < args.count {
+    guard let app = CallApp.lanes.first(where: { $0.laneID == args[i + 1] }), let which = LaneSwitch(rawValue: args[i + 2]),
+          ["on", "off", "default"].contains(args[i + 3]) else {
+        print("usage: --lane zoom|meet|whatsapp|manual record|video on|off|default"); exit(2)
+    }
+    let key = laneKey(app, which)
+    let before = (UserDefaults.standard.object(forKey: key) as? Bool).map { $0 ? "on" : "off" } ?? "default"
+    switch args[i + 3] {
+    case "default": UserDefaults.standard.removeObject(forKey: key)
+    case let value: UserDefaults.standard.set(value == "on", forKey: key)
+    }
+    UserDefaults.standard.synchronize()
+    print("\(key) was \(before), now \(args[i + 3])")
+    exit(0)
+}
+
+/// `--mic-probe <seconds> [--vp]`: the default input device and the mic's loudness once a second, as the recorder
+/// would capture it (`--vp`: with Apple voice processing on), to check capture while another app holds the mic.
+if let i = args.firstIndex(of: "--mic-probe"), i + 1 < args.count, let seconds = Int(args[i + 1]) {
+    let engine = AVAudioEngine()
+    if args.contains("--vp") { try engine.inputNode.setVoiceProcessingEnabled(true) }
+    let input = engine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    let device = audioProperty(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, default: AudioObjectID(kAudioObjectUnknown))
+    print("input  \(audioStringProperty(device, kAudioObjectPropertyName) ?? "?") \(format)")
+    let lock = NSLock()
+    let channels = Int(format.channelCount)
+    nonisolated(unsafe) var squares = [Double](repeating: 0, count: channels)
+    nonisolated(unsafe) var frames = 0
+    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
+        guard let data = buffer.floatChannelData else { return }
+        var sums = [Double](repeating: 0, count: channels)
+        for c in 0..<min(channels, Int(buffer.format.channelCount)) {
+            for f in 0..<Int(buffer.frameLength) { sums[c] += Double(data[c][f] * data[c][f]) }
+        }
+        lock.lock(); for c in 0..<channels { squares[c] += sums[c] }; frames += Int(buffer.frameLength); lock.unlock()
+    }
+    try engine.start()
+    for second in 1...seconds {
+        Thread.sleep(forTimeInterval: 1)
+        lock.lock()
+        let levels = squares.map { frames > 0 && $0 > 0 ? String(format: "%.0f", 20 * log10(($0 / Double(frames)).squareRoot())) : "-inf" }
+        let n = frames; squares = squares.map { _ in 0 }; frames = 0
+        lock.unlock()
+        print("mic    \(second)s \(n) frames, dB per channel: \(levels.joined(separator: " "))")
+    }
+    exit(0)
+}
+
+/// `--meetings`: every saved meeting, newest first, one `<id>\t<status>` line each. Scripts ask the app (this and
+/// `--inspect`) instead of reading its container: macOS guards that as Eavesdropper's data, and would ask the
+/// terminal or agent running the script for access to it.
+if args.contains("--meetings") {
+    for meeting in store.all() { print("\(meeting.id)\t\(meeting.status.rawValue)") }
+    exit(0)
+}
+
+/// `--inspect <meeting id prefix | newest>`: one JSON line about a saved meeting's files, for scripted checks:
+/// status, lines, each audio file's length and loudness (`<side>_db`, RMS; -999 for pure silence), the video's file, length and track counts, the folder's
+/// `files`, the Google Drive copy's `drive_files`, and `meeting`, its meeting.json.
+if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
+    Task {
+        let wanted = args[i + 1]
+        guard let meeting = store.all().first(where: { wanted == "newest" || $0.id.hasPrefix(wanted) }) else {
+            print("{}")
+            exit(1)
+        }
+        let folder = store.folder(for: meeting.id)
+        var report: [String: Any] = ["id": meeting.id, "app": meeting.app.rawValue, "status": meeting.status.rawValue,
+                                     "lines": meeting.transcript.count]
+        for side in ["mic", "call", "audio"] {
+            let file = recordingFile(folder, side)
+            if FileManager.default.fileExists(atPath: file.path), let length = try? await AVURLAsset(url: file).load(.duration) {
+                report["\(side)_s"] = length.seconds
+                if let level = loudness(file) { report["\(side)_db"] = level.isFinite ? level : -999 } // JSON has no -inf
+            }
+        }
+        report["files"] = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.sorted() ?? []
+        if let drive = meeting.drivePath {
+            report["drive_files"] = (try? FileManager.default.contentsOfDirectory(atPath: drive))?.sorted() ?? []
+        }
+        if let data = try? Data(contentsOf: folder.appendingPathComponent("meeting.json")),
+           let saved = try? JSONSerialization.jsonObject(with: data) {
+            report["meeting"] = saved
+        }
+        if let video = videoFile(folder) {
+            let asset = AVURLAsset(url: video)
+            report["video_file"] = video.lastPathComponent
+            report["video_s"] = (try? await asset.load(.duration))?.seconds ?? 0
+            report["video_tracks"] = (try? await asset.loadTracks(withMediaType: .video))?.count ?? 0
+            report["audio_tracks"] = (try? await asset.loadTracks(withMediaType: .audio))?.count ?? 0
+        }
+        let json = (try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])) ?? Data("{}".utf8)
+        print(String(decoding: json, as: UTF8.self))
         exit(0)
     }
     RunLoop.main.run()
@@ -249,7 +424,7 @@ if let i = args.firstIndex(of: "--calendar") {
     let url = i + 1 < args.count ? URL(string: args[i + 1]) : nil
     Task {
         let events = await calendarEvents()
-        let app: CallApp = url?.host == "meet.google.com" ? .meet : .zoom
+        let app: CallApp = url.flatMap(EavesdropperCore.meeting(at:)) ?? (args.contains("--whatsapp") ? .whatsapp : .zoom)
         let event = findEvent(in: events, app: app, meetingKey: url.flatMap(meetingKey), at: Date())
         print("events \(events.count)")
         print("match  \(event.map { "\($0.title) | organizer=\($0.organizer ?? "-") | attendees=\($0.attendees.count)" } ?? "none (timestamp title)")")
@@ -260,7 +435,8 @@ if let i = args.firstIndex(of: "--calendar") {
 
 // MARK: - Menu bar app
 
-/// Polls for a Zoom/Meet call, records it while it lasts, then transcribes it.
+/// Polls for a Zoom, Meet or WhatsApp call in a lane that is on, records it (and films it, if that lane's
+/// video is on) while it lasts, then transcribes it.
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -274,12 +450,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var manual = false
     private let listenItem = NSMenuItem(title: "Start Listening", action: #selector(toggleListening), keyEquivalent: "l")
     private var terminationSignals: [DispatchSourceSignal] = []
+    /// Per lane: the submenu, and its Record Calls and Record Video items.
+    private var laneItems: [(app: CallApp, menu: NSMenuItem, record: NSMenuItem, video: NSMenuItem)] = []
 
     func applicationDidFinishLaunching(_: Notification) {
         let menu = NSMenu()
         menu.autoenablesItems = false
         menu.addItem(statusLine)
         menu.addItem(listenItem)
+        menu.addItem(.separator())
+        menu.addItem(.sectionHeader(title: "Lanes"))
+        for app in CallApp.lanes {
+            let item = NSMenuItem(title: app.rawValue, action: nil, keyEquivalent: "")
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            let record = NSMenuItem(title: "Record Calls", action: #selector(toggleLane(_:)), keyEquivalent: "")
+            record.representedObject = laneKey(app, .record)
+            let video = NSMenuItem(title: app == .manual ? "Record Video When Listening" : "Record Video", action: #selector(toggleLane(_:)), keyEquivalent: "")
+            video.representedObject = laneKey(app, .video)
+            if app != .manual { submenu.addItem(record) }
+            submenu.addItem(video)
+            item.submenu = submenu
+            menu.addItem(item)
+            laneItems.append((app, item, record, video))
+        }
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Show Transcripts", action: #selector(showTranscripts), keyEquivalent: "t"))
         menu.addItem(.separator())
@@ -291,6 +485,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
 
         AVCaptureDevice.requestAccess(for: .audio) { granted in log("microphone access: \(granted)") }
+        // Asked at launch, not when a call starts: a filmed lane (WhatsApp by default) needs Screen Recording.
+        if CallApp.lanes.contains(where: { lane($0).video }) && !CGPreflightScreenCaptureAccess() {
+            log("screen recording access: \(CGRequestScreenCaptureAccess())")
+        }
 
         // A normal kill (SIGTERM, as from an update or logout) saves the meeting before exiting;
         // the next launch transcribes it.
@@ -310,12 +508,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         Task { await recoverUnfinished(except: nil); list.reload() }
         Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { _ in Task { @MainActor in self.poll() } }
-        log("watching for Zoom and Google Meet calls; meetings go to \(store.root.path)")
+        log("watching for Zoom, Google Meet and WhatsApp calls; meetings go to \(store.root.path)")
     }
 
     private func poll() {
         guard !manual else { return render() }
-        switch debouncer.observe(detectCall(processes: audioProcesses(), tabURLs: openTabURLs)) {
+        switch debouncer.observe(detectCall(processes: audioProcesses(), tabURLs: openTabURLs) { lane($0).record }) {
         case let .started(call)?: start(call)
         case .ended?: end()
         case nil: break
@@ -331,7 +529,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         save(new)
         log("\(call.app.rawValue) call started → \(store.folder(for: id).path)")
         do {
-            recorder = try CallRecorder(call: call, folder: store.folder(for: id))
+            recorder = try CallRecorder(call: call, folder: store.folder(for: id), video: filmedApps(for: call))
         } catch {
             log("could not start recording: \(error)")
         }
@@ -345,7 +543,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func end() {
         guard var finished = meeting else { return }
-        recorder?.stop()
+        let stopped = recorder
+        stopped?.stop()
         recorder = nil
         meeting = nil
         finished.endedAt = Date()
@@ -354,12 +553,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         log("\(finished.app.rawValue) call ended; transcribing")
         let id = finished.id
         Task {
+            await stopped?.videoWritten?.value
             let result = await transcribeMeeting(finished)
             update(id) {
                 $0.transcript = result.transcript
                 $0.status = result.status
                 $0.error = result.error
             }
+            await finishMeeting(id)
+            list.reload()
         }
     }
 
@@ -373,6 +575,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             manual = true
             start(Call(app: .manual, processObjectIDs: []))
         }
+        render()
+    }
+
+    /// Menu: flips one lane switch. Turning a lane's recording off mid-call ends that call's recording.
+    @objc private func toggleLane(_ sender: NSMenuItem) {
+        guard let key = sender.representedObject as? String,
+              let entry = laneItems.first(where: { laneKey($0.app, .record) == key || laneKey($0.app, .video) == key }) else { return }
+        let current = lane(entry.app)
+        let isVideo = key == laneKey(entry.app, .video)
+        UserDefaults.standard.set(!(isVideo ? current.video : current.record), forKey: key)
         render()
     }
 
@@ -393,6 +605,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             statusItem.button?.image = spyIcon(listening: false)
             statusLine.title = "Waiting for a call"
+        }
+        for entry in laneItems {
+            let settings = lane(entry.app)
+            entry.record.state = settings.record ? .on : .off
+            entry.video.state = settings.video ? .on : .off
+            entry.video.isEnabled = settings.record
+            let what = !settings.record ? "off" : settings.video ? "sound and video" : "sound only"
+            entry.menu.title = "\(entry.app == .manual ? "Start Listening" : entry.app.rawValue): \(what)"
         }
         // A detected call stops on its own; only a manual recording has a Stop.
         listenItem.title = manual ? "Stop Listening" : "Start Listening"
@@ -416,6 +636,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func finishForQuit() {
         guard var interrupted = meeting else { return }
         recorder?.stop()
+        recorder?.waitForVideo(timeout: 3)
         recorder = nil
         meeting = nil
         manual = false

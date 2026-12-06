@@ -27,6 +27,18 @@ private func crashSafeFile(_ url: URL, _ format: AVAudioFormat) throws -> AVAudi
     )
 }
 
+/// The first channel of `buffer` as a one-channel buffer (`buffer` itself when it already is one), so a mic
+/// that shows up with several channels (a mic array, voice processing) still fits a mono file.
+func firstChannel(_ buffer: AVAudioPCMBuffer, as mono: AVAudioFormat) -> AVAudioPCMBuffer? {
+    if buffer.format.channelCount == 1, buffer.format.commonFormat == .pcmFormatFloat32, !buffer.format.isInterleaved { return buffer }
+    guard let source = buffer.floatChannelData?[0], !buffer.format.isInterleaved,
+          let copy = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength),
+          let target = copy.floatChannelData?[0] else { return nil }
+    target.update(from: source, count: Int(buffer.frameLength))
+    copy.frameLength = buffer.frameLength
+    return copy
+}
+
 /// An audio file kept on the wall clock: each buffer's host time says where it belongs, and frames the
 /// device skipped are written as silence (silenceToInsert). Used from one audio thread at a time.
 final class TimelineFile {
@@ -69,44 +81,131 @@ final class TimelineFile {
     }
 }
 
+/// Your mic, one channel, into `<folder>/mic.caf` on the wall clock from `origin`. During a WhatsApp call macOS
+/// puts the built-in mic into its raw multi-mic mode (3 channels, nearly silent to other apps); Apple voice
+/// processing (`voiceProcessing`) gets your voice back, echo-cancelled, with other apps' sound ducked as little
+/// as macOS allows.
+final class MicRecorder {
+    private let engine = AVAudioEngine()
+    private var file: TimelineFile?
+
+    init(folder: URL, origin: UInt64, voiceProcessing: Bool) throws {
+        let input = engine.inputNode
+        if voiceProcessing {
+            try input.setVoiceProcessingEnabled(true)
+            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
+        }
+        let format = input.outputFormat(forBus: 0)
+        guard let mono = AVAudioFormat(standardFormatWithSampleRate: format.sampleRate, channels: 1) else {
+            throw RecorderError.coreAudio("mic format", -1)
+        }
+        let file = TimelineFile(try crashSafeFile(folder.appendingPathComponent("mic.caf"), mono), origin: origin)
+        self.file = file
+        log("mic: \(format.channelCount) ch at \(Int(format.sampleRate)) Hz\(voiceProcessing ? ", voice processing" : ""); recording channel 1")
+        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
+            guard let first = firstChannel(buffer, as: mono) else { return }
+            do { try file.write(first, hostTime: when.isHostTimeValid ? when.hostTime : nil) } catch { log("mic write: \(error)") }
+        }
+        try engine.start()
+    }
+
+    func stop() {
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+        if let file, file.silence > 0 { log("mic: filled \(String(format: "%.1f", Double(file.silence) / file.sampleRate)) s the device skipped") }
+        file = nil // AVAudioFile finalizes on release
+    }
+}
+
+/// A MicRecorder with voice processing, in a copy of Eavesdropper started with `--mic-helper <folder> <origin>`.
+/// Voice processing reconfigures the audio of the process it runs in, which stops a call tap there
+/// (measured: 0.5 s of an 84 s call side, 0 s with the mic started first); a tap in another process keeps
+/// running (measured: 10.6 s of 10 s). The helper is Eavesdropper's own binary, so its mic use stays
+/// Eavesdropper's; it stops on SIGTERM and dies with this process.
+final class MicHelper {
+    private let process = Process()
+
+    init(folder: URL, origin: UInt64) throws {
+        guard let binary = Bundle.main.executableURL else { throw RecorderError.coreAudio("mic helper path", -1) }
+        process.executableURL = binary
+        process.arguments = ["--mic-helper", folder.path, String(origin)]
+        process.environment = ProcessInfo.processInfo.environment.merging(["EAVESDROPPER_OWN_PERMISSIONS": "1"]) { $1 }
+        let output = Pipe()
+        process.standardOutput = output
+        try process.run()
+        // Wait until its mic runs, so voice processing has settled before the call tap starts.
+        let ready = DispatchSemaphore(value: 0)
+        let reader = output.fileHandleForReading
+        Thread.detachNewThread {
+            var seen = ""
+            while !seen.contains("\n") {
+                let data = reader.availableData
+                if data.isEmpty { break }
+                seen += String(decoding: data, as: UTF8.self)
+            }
+            ready.signal()
+        }
+        if ready.wait(timeout: .now() + 5) == .timedOut { log("mic helper: not ready after 5 s, going on") }
+    }
+
+    func stop() {
+        guard process.isRunning else {
+            log("mic helper: had exited (status \(process.terminationStatus))")
+            return
+        }
+        process.terminate()
+        let deadline = Date().addingTimeInterval(3)
+        while process.isRunning, Date() < deadline { usleep(20_000) }
+        if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+    }
+}
+
 /// Records one call into a folder: `mic.caf` (your microphone) and `call.caf`
-/// (the meeting app's sound, or everything the Mac plays for a manual recording).
-/// Both files start at the same moment and stay on the wall clock, so the two sides line up.
+/// (the meeting app's sound, or everything the Mac plays for a manual recording), and with video on,
+/// `screen.mov` (the call's windows, or the whole screen). All start at the same host time and stay
+/// on the wall clock, so the sides and the picture line up.
 final class CallRecorder {
     let folder: URL
-    private let engine = AVAudioEngine()
     private let origin = AudioGetCurrentHostTime()
-    private var micFile: TimelineFile?
+    private var screen: Task<ScreenRecorder?, Never>?
+    /// Finishes when the video is written, after `stop()`; nil without video.
+    private(set) var videoWritten: Task<Void, Never>?
+    private var mic: MicRecorder?
+    private var micHelper: MicHelper?
     private var callFile: TimelineFile?
     private var tapID = AudioObjectID(kAudioObjectUnknown)
     private var aggregateID = AudioObjectID(kAudioObjectUnknown)
     private var ioProcID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "eavesdropper.call-audio")
 
-    init(call: Call, folder: URL) throws {
+    /// `video`: the apps whose windows to film (`capturedApps`; empty films the whole screen), or nil for no video.
+    /// `voiceProcessing`: capture the mic through Apple voice processing, in a MicHelper (default: WhatsApp calls).
+    init(call: Call, folder: URL, video: [String]? = nil, voiceProcessing: Bool? = nil) throws {
+        let voiceProcessing = voiceProcessing ?? (call.app == .whatsapp)
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let video {
+            let file = folder.appendingPathComponent("screen.mov")
+            screen = Task.detached { [origin] in
+                do {
+                    return try await ScreenRecorder.start(apps: video, file: file, origin: origin)
+                } catch {
+                    log("video not recorded: \(error)")
+                    return nil
+                }
+            }
+        }
+        if voiceProcessing {
+            do { micHelper = try MicHelper(folder: folder, origin: origin) } catch { log("mic not recorded: \(error)") }
+        }
         do {
             try startCallAudio(call)
         } catch {
             log("call audio not recorded: \(error)")
         }
-        do {
-            try startMic()
-        } catch {
-            log("mic not recorded: \(error)")
+        if !voiceProcessing {
+            do { mic = try MicRecorder(folder: folder, origin: origin, voiceProcessing: false) } catch { log("mic not recorded: \(error)") }
         }
-    }
-
-    private func startMic() throws {
-        let input = engine.inputNode
-        let format = input.outputFormat(forBus: 0)
-        let file = TimelineFile(try crashSafeFile(folder.appendingPathComponent("mic.caf"), format), origin: origin)
-        micFile = file
-        input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, when in
-            do { try file.write(buffer, hostTime: when.isHostTimeValid ? when.hostTime : nil) } catch { log("mic write: \(error)") }
-        }
-        try engine.start()
     }
 
     /// A call app's own sound, or for a manual recording everything the Mac plays (minus Eavesdropper).
@@ -153,8 +252,10 @@ final class CallRecorder {
     }
 
     func stop() {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
+        mic?.stop()
+        mic = nil
+        micHelper?.stop()
+        micHelper = nil
         if let ioProcID {
             AudioDeviceStop(aggregateID, ioProcID)
             AudioDeviceDestroyIOProcID(aggregateID, ioProcID)
@@ -162,10 +263,23 @@ final class CallRecorder {
         queue.sync {} // drain pending writes before closing the file
         if aggregateID != kAudioObjectUnknown { AudioHardwareDestroyAggregateDevice(aggregateID) }
         if tapID != kAudioObjectUnknown { AudioHardwareDestroyProcessTap(tapID) }
-        for (name, file) in [("mic", micFile), ("call", callFile)] {
-            if let file, file.silence > 0 { log("\(name): filled \(String(format: "%.1f", Double(file.silence) / file.sampleRate)) s the device skipped") }
+        if let callFile, callFile.silence > 0 { log("call: filled \(String(format: "%.1f", Double(callFile.silence) / callFile.sampleRate)) s the device skipped") }
+        callFile = nil // AVAudioFile finalizes on release
+        if let screen {
+            videoWritten = Task.detached { await screen.value?.stop() }
+            self.screen = nil
         }
-        micFile = nil // AVAudioFile finalizes on release
-        callFile = nil
+    }
+
+    /// Blocks until the video is written or `timeout` passes, for quitting mid-call
+    /// (the fragmented movie keeps all but its last seconds if it isn't).
+    func waitForVideo(timeout: Double) {
+        guard let videoWritten else { return }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await videoWritten.value
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + timeout)
     }
 }

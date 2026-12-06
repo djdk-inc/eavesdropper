@@ -231,5 +231,93 @@ expect(silenceToInsert(written: 96_000, elapsed: 1.0, sampleRate: 48_000) == 0, 
 expect(silenceToInsert(written: 0, elapsed: 3600, sampleRate: 48_000) == 60 * 48_000, "one gap is capped at 60 s")
 expect(silenceToInsert(written: 0, elapsed: 0.5, sampleRate: 48_000) == 24_000, "late first buffer gets leading silence")
 
+// WhatsApp: the desktop app is in a call when it uses the mic and the speakers at once
+let waCall = detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")], tabURLs: noTabs)
+expect(waCall == Call(app: .whatsapp, processObjectIDs: [8, 9]), "FR-1: WhatsApp call (mic and speakers)")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note being recorded is not a call")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", output: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note playing is not a call")
+expect(detectCall(processes: [proc(8, "desktop.WhatsApp", input: true, output: true)], tabURLs: noTabs)?.app == .whatsapp, "FR-1: older WhatsApp desktop app")
+
+// Lanes: each call app is its own lane, recorded and filmed per its switches
+expect(CallApp.lanes == [.zoom, .meet, .whatsapp, .manual], "FR-1: lanes in menu order")
+expect(laneSettings(.zoom) { _ in nil } == LaneSettings(record: false, video: false), "FR-1: Zoom: off by default")
+expect(laneSettings(.meet) { _ in nil } == LaneSettings(record: false, video: false), "FR-1: Meet: off by default")
+expect(laneSettings(.whatsapp) { _ in nil } == LaneSettings(record: true, video: true), "FR-1: WhatsApp: recorded with video by default")
+expect(laneSettings(.manual) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Start Listening: no video by default")
+let stored = [laneKey(.zoom, .record): true, laneKey(.zoom, .video): true, laneKey(.whatsapp, .video): false, laneKey(.meet, .record): true]
+expect(laneSettings(.zoom) { stored[$0] } == LaneSettings(record: true, video: true), "FR-1: Zoom switched on, with video")
+expect(laneSettings(.meet) { stored[$0] } == LaneSettings(record: true, video: false), "FR-1: Meet switched on, sound only")
+let byDefault: (CallApp) -> Bool = { laneSettings($0) { _ in nil }.record }
+expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab] }, recording: byDefault) == nil,
+       "FR-1: Meet call not recorded by default")
+expect(detectCall(processes: [proc(1, "us.zoom.xos", input: true, output: true)], tabURLs: noTabs, recording: byDefault) == nil,
+       "FR-1: Zoom call not recorded by default")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true)], tabURLs: noTabs, recording: byDefault)?.app == .whatsapp,
+       "FR-1: WhatsApp call recorded by default")
+expect(laneSettings(.whatsapp) { stored[$0] } == LaneSettings(record: true, video: false), "FR-1: WhatsApp video switched off")
+expect(laneKey(.meet, .record) == "lane.meet.record" && laneKey(.whatsapp, .video) == "lane.whatsapp.video", "FR-1: lane setting keys")
+let meetOff: (CallApp) -> Bool = { $0 != .meet }
+expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab] }, recording: meetOff) == nil, "FR-1: Meet lane off: Meet call ignored")
+expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab, zoomWebTab] }, recording: meetOff)?.app == .zoom,
+       "FR-1: Meet lane off: a Zoom tab in the same browser still counts")
+expect(detectCall(processes: [proc(1, "us.zoom.xos", input: true), proc(8, "net.whatsapp.WhatsApp", input: true, output: true)], tabURLs: noTabs,
+                  recording: { $0 != .zoom })?.app == .whatsapp, "FR-1: Zoom lane off: WhatsApp still recorded")
+expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true)], tabURLs: noTabs, recording: { $0 != .whatsapp }) == nil,
+       "FR-1: WhatsApp lane off: call ignored")
+
+// Video: whose windows are filmed
+let zoomProcs = [proc(1, "us.zoom.xos", input: true), proc(2, "us.zoom.xos.helper")]
+expect(capturedApps(for: Call(app: .zoom, processObjectIDs: [1, 2]), processes: zoomProcs) == ["us.zoom"], "FR-1: Zoom app: Zoom's windows")
+expect(capturedApps(for: Call(app: .meet, processObjectIDs: [2], meetingURL: meetTab), processes: [proc(2, "com.google.Chrome.helper", input: true)]) == ["com.google.Chrome"],
+       "FR-1: Meet in Chrome: Chrome's windows, not its audio helper")
+expect(capturedApps(for: Call(app: .meet, processObjectIDs: [5], meetingURL: meetTab), processes: [proc(5, "com.apple.WebKit.GPU", input: true)]) == ["com.apple.Safari"],
+       "FR-1: Meet in Safari: Safari's windows, not WebKit's")
+expect(capturedApps(for: waCall!, processes: [proc(8, "net.whatsapp.WhatsApp"), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")]) == ["net.whatsapp.WhatsApp"],
+       "FR-1: WhatsApp: WhatsApp's windows")
+expect(capturedApps(for: Call(app: .manual, processObjectIDs: []), processes: []).isEmpty, "FR-1: Start Listening: the whole screen")
+
+// Video: frame size keeps the aspect, fits 1920 wide, and stays even for the encoder
+expect(videoSize(width: 3024, height: 1964) == (1920, 1246), "FR-1: Retina display scaled to 1920 wide (\(videoSize(width: 3024, height: 1964)))")
+expect(videoSize(width: 1280, height: 721) == (1280, 720), "FR-1: small frame kept, rounded to even")
+expect(videoSize(width: 0, height: 0) == (2, 2), "FR-1: empty frame never zero")
+
+// WhatsApp calls are titled from an invite only when it mentions WhatsApp, never from whatever meeting is on
+var waInvite = CalendarEvent(); waInvite.title = "Call mum"; waInvite.details = "WhatsApp"; waInvite.start = at("2026-11-25T18:00:00Z"); waInvite.end = at("2026-11-25T18:30:00Z")
+expect(findEvent(in: events, app: .whatsapp, meetingKey: nil, at: at("2026-11-25T18:30:00Z")) == nil, "FR-1: WhatsApp call during an unrelated meeting: no invite")
+expect(findEvent(in: events + [waInvite], app: .whatsapp, meetingKey: nil, at: at("2026-11-25T18:10:00Z"))?.title == "Call mum", "FR-1: WhatsApp invite matched")
+expect(Meeting(id: "w", app: .whatsapp, startedAt: at("2026-11-25T18:00:00Z"), meetingURL: nil).title.hasPrefix("WhatsApp call – "), "FR-1: WhatsApp timestamp title")
+
+// Google Drive: My Drive/Eavesdropper/<lane>/<meeting id>/
+let home = URL(fileURLWithPath: "/Users/me")
+let drive = myDrive(home: home, accounts: ["Dropbox", "GoogleDrive-me@example.com", ".DS_Store"])
+expect(drive?.path == "/Users/me/Library/CloudStorage/GoogleDrive-me@example.com/My Drive", "Drive: My Drive of the Google account")
+expect(myDrive(home: home, accounts: ["Dropbox"]) == nil, "Drive: not set up")
+var waMeeting = Meeting(id: "2026-12-06T120000 WhatsApp", app: .whatsapp, startedAt: Date(timeIntervalSince1970: 0), meetingURL: nil)
+expect(driveFolder(for: waMeeting, in: drive!).path.hasSuffix("My Drive/Eavesdropper/WhatsApp/2026-12-06T120000 WhatsApp"), "Drive: WhatsApp lane folder")
+expect([CallApp.zoom, .meet, .whatsapp, .manual].map(\.driveFolder) == ["Zoom", "Meet", "WhatsApp", "Start Listening"], "Drive: one folder per lane")
+waMeeting.endedAt = Date(timeIntervalSince1970: 600)
+waMeeting.summary = Summary(text: "## Summary\nWe agreed.", createdAt: Date())
+waMeeting.transcript = [TranscriptLine(start: 1, speaker: "You", text: "hi")]
+let page = notesMarkdown(waMeeting)
+expect(page.contains("## Summary\nWe agreed.") && page.contains("## Transcript") && page.contains("[00:01] You: hi") && page.contains("10 min"), "notes.md: notes then transcript")
+
+// A call nobody spoke in (rang unanswered) isn't kept; Start Listening and failed transcriptions are.
+var rang = Meeting(id: "2026-12-06T120500 WhatsApp", app: .whatsapp, startedAt: Date(timeIntervalSince1970: 0), meetingURL: nil)
+rang.status = .done
+expect(isUnspoken(rang), "unanswered call: no speech, not kept")
+rang.transcript = [TranscriptLine(start: 0, speaker: "Speaker 1", text: "  ")]
+expect(isUnspoken(rang), "unanswered call: blank lines count as no speech")
+waMeeting.status = .done
+expect(!isUnspoken(waMeeting), "a call with speech is kept")
+var listened = rang
+listened.app = .manual
+expect(!isUnspoken(listened), "Start Listening with no speech is kept")
+var broken = rang
+broken.status = .failed
+expect(!isUnspoken(broken), "a failed transcription is kept")
+var busy = rang
+busy.status = .transcribing
+expect(!isUnspoken(busy), "a call still transcribing is kept")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -51,6 +51,8 @@ public enum Browser: String, CaseIterable, Sendable {
 public enum CallApp: String, Codable, Sendable {
     case zoom = "Zoom"
     case meet = "Google Meet"
+    /// The WhatsApp desktop app (voice and video calls; WhatsApp Web in a browser can't make calls).
+    case whatsapp = "WhatsApp"
     /// Started from the menu: records everything the Mac plays, not one app.
     case manual = "Manual recording"
 }
@@ -70,6 +72,12 @@ public struct Call: Equatable, Sendable {
 }
 
 let zoomBundlePrefix = "us.zoom"
+/// The native Mac app, and the older Electron one.
+let whatsAppBundlePrefixes = ["net.whatsapp.WhatsApp", "desktop.WhatsApp"]
+
+func isWhatsApp(_ process: AudioProcess) -> Bool {
+    whatsAppBundlePrefixes.contains { process.bundleID.hasPrefix($0) }
+}
 
 /// True for a Meet room URL such as https://meet.google.com/abc-defg-hij.
 public func isMeetRoom(_ url: URL) -> Bool {
@@ -107,25 +115,46 @@ public func meeting(at url: URL) -> CallApp? {
     return nil
 }
 
-/// Decides whether a Zoom or Meet call is in progress.
+/// Decides whether a call is in progress, in a lane that is switched on (`recording`).
 ///
 /// - Zoom app: a Zoom process is using the mic or speakers (Zoom touches audio only in a meeting).
 /// - Meet or Zoom in a browser: the browser is using the mic or speakers and has a meeting tab open.
 ///   `tabURLs` is only called for browsers with active audio, so idle browsers are never queried.
-public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL]) -> Call? {
+/// - WhatsApp app: it is using the mic and the speakers at once. A voice note uses only one of them.
+public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL], recording: (CallApp) -> Bool = { _ in true }) -> Call? {
     let active = processes.filter(\.isActive)
 
     let zoom = active.filter { $0.bundleID.hasPrefix(zoomBundlePrefix) }
-    if !zoom.isEmpty {
+    if !zoom.isEmpty, recording(.zoom) {
         return Call(app: .zoom, processObjectIDs: processes.filter { $0.bundleID.hasPrefix(zoomBundlePrefix) }.map(\.objectID))
     }
 
-    for browser in Browser.allCases where active.contains(where: browser.owns) {
-        if let url = tabURLs(browser).first(where: { meeting(at: $0) != nil }), let app = meeting(at: url) {
-            return Call(app: app, processObjectIDs: processes.filter(browser.owns).map(\.objectID), meetingURL: url)
+    if recording(.meet) || recording(.zoom) {
+        for browser in Browser.allCases where active.contains(where: browser.owns) {
+            let meetings = tabURLs(browser).compactMap { url in meeting(at: url).map { (app: $0, url: url) } }
+            if let found = meetings.first(where: { recording($0.app) }) {
+                return Call(app: found.app, processObjectIDs: processes.filter(browser.owns).map(\.objectID), meetingURL: found.url)
+            }
         }
     }
+
+    let whatsApp = processes.filter(isWhatsApp)
+    if recording(.whatsapp), whatsApp.contains(where: \.isRunningInput), whatsApp.contains(where: \.isRunningOutput) {
+        return Call(app: .whatsapp, processObjectIDs: whatsApp.map(\.objectID))
+    }
     return nil
+}
+
+/// Bundle-ID prefixes of the apps whose windows are filmed for a call: the meeting app itself, or the
+/// browser holding the meeting tab (not its audio helper). Empty for Start Listening: the whole screen.
+public func capturedApps(for call: Call, processes: [AudioProcess]) -> [String] {
+    guard call.app != .manual else { return [] }
+    let owners = processes.filter { call.processObjectIDs.contains($0.objectID) }.compactMap { process -> String? in
+        if let browser = Browser.allCases.first(where: { $0.owns(process) }) { return browser.appBundleID }
+        if process.bundleID.hasPrefix(zoomBundlePrefix) { return zoomBundlePrefix }
+        return whatsAppBundlePrefixes.first { process.bundleID.hasPrefix($0) }
+    }
+    return Array(Set(owners)).sorted()
 }
 
 /// Smooths detector output: a call starts after `startAfter` consecutive hits
