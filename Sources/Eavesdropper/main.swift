@@ -379,6 +379,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         render()
 
         AVCaptureDevice.requestAccess(for: .audio) { granted in log("microphone access: \(granted)") }
+        // Asked at launch, not when a call starts: a filmed lane (WhatsApp by default) needs Screen Recording.
+        if CallApp.lanes.contains(where: { lane($0).video }) && !CGPreflightScreenCaptureAccess() {
+            log("screen recording access: \(CGRequestScreenCaptureAccess())")
+        }
 
         // A normal kill (SIGTERM, as from an update or logout) saves the meeting before exiting;
         // the next launch transcribes it.
