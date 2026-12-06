@@ -1,0 +1,12 @@
+# History
+
+Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
+
+## FR-1: Zoom, Meet and WhatsApp lanes, with video (2026-12-06)
+
+- **WhatsApp is detected by mic and speakers at once.** The WhatsApp app uses the mic alone to record a voice note and the speakers alone to play one; only a call uses both. Its bundle IDs are `net.whatsapp.WhatsApp` (native app) and `desktop.WhatsApp` (older Electron app), matched by prefix so helper processes count. WhatsApp Web in a browser can't make calls, so it isn't a route.
+- **WhatsApp calls are not titled from whatever meeting is on.** Zoom and Meet fall back to an invite happening now; a WhatsApp call is usually unplanned, so it takes an invite only when the invite mentions WhatsApp.
+- **Lanes are switches, stored in UserDefaults as `lane.<app>.record` / `lane.<app>.video`.** Defaults are code (`CallApp.defaultLane`): Zoom and Meet sound only, WhatsApp sound and video, as David asked. Turning Record Calls off makes the detector skip that lane, so a call in progress ends after the usual ~3 s.
+- **Video is a separate file merged after the call.** The audio path (CAF on the wall clock) stays exactly as it was; ScreenCaptureKit writes picture only, as a fragmented `screen.mov` whose session starts at the audio's host-time origin. After transcription, `finishVideo` copies picture and both audio sides into `video.mov` without re-encoding, and deletes `screen.mov` only after the result reads back at full length. A crash keeps all but the last 10 s fragment, and recovery merges it on the next launch.
+- **Only the call app's windows are filmed** (`SCContentFilter(display:including:)`), on the display showing most of them, so other apps never reach the video. Start Listening films the whole screen minus Eavesdropper. 15 fps HEVC, at most 1920 px wide, keeps an hour near 1 GB.
+- **Landed before a Mac build.** The work was done in a Linux cloud session: the core logic and its checks were compiled and run there, but the recorder target (ScreenCaptureKit, AppKit) only compiles on macOS and no Mac folder was reachable. David authorized landing through the In Flight board; the first `./build.sh install` and live calls are the remaining check.
