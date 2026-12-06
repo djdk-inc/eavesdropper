@@ -70,12 +70,16 @@ final class TimelineFile {
 }
 
 /// Records one call into a folder: `mic.caf` (your microphone) and `call.caf`
-/// (the meeting app's sound, or everything the Mac plays for a manual recording).
-/// Both files start at the same moment and stay on the wall clock, so the two sides line up.
+/// (the meeting app's sound, or everything the Mac plays for a manual recording), and with video on,
+/// `screen.mov` (the call's windows, or the whole screen). All start at the same host time and stay
+/// on the wall clock, so the sides and the picture line up.
 final class CallRecorder {
     let folder: URL
     private let engine = AVAudioEngine()
     private let origin = AudioGetCurrentHostTime()
+    private var screen: Task<ScreenRecorder?, Never>?
+    /// Finishes when the video is written, after `stop()`; nil without video.
+    private(set) var videoWritten: Task<Void, Never>?
     private var micFile: TimelineFile?
     private var callFile: TimelineFile?
     private var tapID = AudioObjectID(kAudioObjectUnknown)
@@ -83,9 +87,21 @@ final class CallRecorder {
     private var ioProcID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "eavesdropper.call-audio")
 
-    init(call: Call, folder: URL) throws {
+    /// `video`: the apps whose windows to film (`capturedApps`; empty films the whole screen), or nil for no video.
+    init(call: Call, folder: URL, video: [String]? = nil) throws {
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if let video {
+            let file = folder.appendingPathComponent("screen.mov")
+            screen = Task.detached { [origin] in
+                do {
+                    return try await ScreenRecorder.start(apps: video, file: file, origin: origin)
+                } catch {
+                    log("video not recorded: \(error)")
+                    return nil
+                }
+            }
+        }
         do {
             try startCallAudio(call)
         } catch {
@@ -167,5 +183,21 @@ final class CallRecorder {
         }
         micFile = nil // AVAudioFile finalizes on release
         callFile = nil
+        if let screen {
+            videoWritten = Task.detached { await screen.value?.stop() }
+            self.screen = nil
+        }
+    }
+
+    /// Blocks until the video is written or `timeout` passes, for quitting mid-call
+    /// (the fragmented movie keeps all but its last seconds if it isn't).
+    func waitForVideo(timeout: Double) {
+        guard let videoWritten else { return }
+        let done = DispatchSemaphore(value: 0)
+        Task.detached {
+            await videoWritten.value
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + timeout)
     }
 }

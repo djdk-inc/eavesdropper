@@ -35,6 +35,18 @@ final class MeetingList: ObservableObject {
         }
     }
 
+    /// The meeting's video, once it has one.
+    func video(of meeting: Meeting) -> URL? { videoFile(store.folder(for: meeting.id)) }
+
+    func playVideo(of meeting: Meeting) {
+        if let file = video(of: meeting) { NSWorkspace.shared.open(file) }
+    }
+
+    func showFiles(of meeting: Meeting) {
+        let folder = store.folder(for: meeting.id)
+        NSWorkspace.shared.activateFileViewerSelecting([video(of: meeting) ?? folder])
+    }
+
     func copyTranscript(of meeting: Meeting) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(transcriptText(meeting.transcript), forType: .string)
@@ -50,11 +62,27 @@ struct TranscriptsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(list.meetings, selection: $list.selection) { meeting in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(meeting.title).lineLimit(1)
-                    Text("\(meeting.app.rawValue) · \(meeting.startedAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption).foregroundStyle(.secondary)
+            List(selection: $list.selection) {
+                ForEach(CallApp.lanes, id: \.self) { app in
+                    let meetings = list.meetings.filter { $0.app == app }
+                    if !meetings.isEmpty {
+                        Section(app == .manual ? "Start Listening" : app.rawValue) {
+                            ForEach(meetings) { meeting in
+                                HStack {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(meeting.title).lineLimit(1)
+                                        Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption).foregroundStyle(.secondary)
+                                    }
+                                    if list.video(of: meeting) != nil {
+                                        Spacer()
+                                        Image(systemName: "video").foregroundStyle(.secondary).help("Has video")
+                                    }
+                                }
+                                .tag(meeting.id)
+                            }
+                        }
+                    }
                 }
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260)
@@ -83,6 +111,10 @@ struct MeetingDetail: View {
                 HStack(alignment: .firstTextBaseline) {
                     Text(meeting.title).font(.title2.bold()).textSelection(.enabled)
                     Spacer()
+                    if list.video(of: meeting) != nil {
+                        Button("Play Video", systemImage: "play.rectangle") { list.playVideo(of: meeting) }
+                    }
+                    Button("Show Files", systemImage: "folder") { list.showFiles(of: meeting) }
                     Button(list.copied == meeting.id ? "Copied" : "Copy Transcript", systemImage: list.copied == meeting.id ? "checkmark" : "doc.on.doc") {
                         list.copyTranscript(of: meeting)
                     }
@@ -137,6 +169,7 @@ struct MeetingDetail: View {
     private var metadata: some View {
         Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 4) {
             row("App", meeting.app.rawValue)
+            row("Recorded", list.video(of: meeting) == nil ? "Sound" : "Sound and video")
             row("Started", meeting.startedAt.formatted(date: .complete, time: .shortened))
             if let end = meeting.endedAt {
                 row("Duration", Duration.seconds(end.timeIntervalSince(meeting.startedAt)).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated)))

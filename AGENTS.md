@@ -4,7 +4,7 @@ How Eavesdropper is built, where its pieces come from, and what "shippable" mean
 
 ## What it is
 
-A macOS menu bar app that notices Zoom and Google Meet calls, records both sides on this Mac, transcribes them on-device, labels speakers by voice, and titles each meeting from its Google Calendar invite. It never joins calls.
+A macOS menu bar app that notices Zoom, Google Meet and WhatsApp calls, records both sides on this Mac (and films the call's windows, per lane), transcribes them on-device, labels speakers by voice, and titles each meeting from its Google Calendar invite. It never joins calls. Feature requests are queued in `PRODUCT.md`.
 
 ## Isolation model (the core invariant)
 
@@ -12,11 +12,11 @@ Two processes with one-way data flow:
 
 | Process | Holds | Network | Enforced by |
 |---|---|---|---|
-| `Eavesdropper.app` (recorder) | Audio, transcripts, speaker labels, UI | **None** | App Sandbox (`Eavesdropper.entitlements`, no `network.client`/`network.server`) |
+| `Eavesdropper.app` (recorder) | Audio, video, transcripts, speaker labels, UI | **None** | App Sandbox (`Eavesdropper.entitlements`, no `network.client`/`network.server`) |
 | `Eavesdropper Calendar.app` (helper, in `Contents/Helpers`) | Invite metadata only | Yes: `gcloud` + the private iCal URL | Code review; it never receives meeting data |
 
 - The helper writes `~/Library/Application Support/Eavesdropper Calendar/calendar.json`. The recorder may only **read** that folder.
-- Meeting data lives in the recorder's container: `~/Library/Containers/com.djdk.eavesdropper/Data/Recordings/Eavesdropper/<meeting>/` (`meeting.json`, `mic.m4a`, `call.m4a`). macOS keeps other apps out of containers.
+- Meeting data lives in the recorder's container: `~/Library/Containers/com.djdk.eavesdropper/Data/Recordings/Eavesdropper/<meeting>/` (`meeting.json`, `mic.m4a`, `call.m4a`, and `video.mov` for a filmed call). macOS keeps other apps out of containers.
 - These stay true with every change:
   - The recorder target (`Sources/Eavesdropper`) has no network access. Its only networking code is `--network-selftest`, which must fail.
   - Any network need goes in `Sources/EavesdropperCalendar` and carries metadata only.
@@ -26,8 +26,8 @@ Two processes with one-way data flow:
 
 | Path | What |
 |---|---|
-| `Sources/EavesdropperCore` | Pure logic, no system access: call detection, iCal parsing and invite matching, meeting model and store, speaker labelling, calendar snapshot |
-| `Sources/Eavesdropper` | The recorder: Core Audio capture, transcription, diarization, menu bar and window |
+| `Sources/EavesdropperCore` | Pure logic, no system access: call detection, lanes and their switches, which apps to film, iCal parsing and invite matching, meeting model and store, speaker labelling, calendar snapshot |
+| `Sources/Eavesdropper` | The recorder: Core Audio capture, ScreenCaptureKit filming (`ScreenRecorder.swift`), transcription, diarization, menu bar and window |
 | `Sources/EavesdropperCalendar` | The networked calendar helper |
 | `Sources/DetectorChecks` | Offline checks for Core (`swift run DetectorChecks`) |
 | `Vendor/FluidAudio` | Trimmed copy of FluidAudio's offline diarizer (see `NOTICE` for what changed) |
@@ -40,7 +40,7 @@ Two processes with one-way data flow:
 - **Local first.** The build-and-debug loop runs on fixtures with no network and no cost. Core logic gets a check in `DetectorChecks` before it ships.
 - **Branches and worktrees.** Work happens on a branch in its own git worktree, never in the main checkout. Finished work goes to `main` through a squash-merged PR, merged as soon as it's verified (no need to ask).
 - **No new dependencies.** `Package.swift` has no external packages, and nothing is fetched at build time or run time. Outside code is vendored with its license and a NOTICE of changes; models live in `Models/` with provenance.
-- **Crash safety.** Audio is recorded as uncompressed CAF, which stays readable after a hard kill; `.m4a` doesn't. It's compressed to `.m4a` after transcription. SIGTERM, SIGINT and Quit save the meeting as `transcribing`, and launch recovers every `recording`/`transcribing` meeting (`recoverUnfinished`). Background work changes meetings only through `MeetingStore.update`, one field at a time, never by saving a stale copy.
+- **Crash safety.** Audio is recorded as uncompressed CAF, which stays readable after a hard kill; `.m4a` doesn't. It's compressed to `.m4a` after transcription. Video is written as a fragmented `screen.mov` (10 s fragments, readable after a hard kill) and merged with both audio sides into `video.mov` after transcription (`finishVideo`), which deletes `screen.mov` only once the merge reads back at full length. Picture and sound share one host-time origin, so they line up. SIGTERM, SIGINT and Quit save the meeting as `transcribing`, and launch recovers every `recording`/`transcribing` meeting (`recoverUnfinished`). Background work changes meetings only through `MeetingStore.update`, one field at a time, never by saving a stale copy.
 - **Don't rebuild over a running app.** Replacing the bundle under a running process invalidates its signature, and macOS then hands it silent audio. `./build.sh install` quits the app before replacing it.
 - **Stable signing.** Every build is signed with the local "DJDK Local Code Signing" certificate (`./build.sh` creates and trusts it on first run; override with `CODESIGN_IDENTITY`). macOS keys privacy grants on `identifier "com.djdk.eavesdropper" and certificate leaf`, so grants survive rebuilds. Never sign ad-hoc (`--sign -`) and never change the bundle identifiers: either resets every grant. `build-app.sh` falls back to ad-hoc with a warning only when the certificate is missing. Releases and `verify-reproducible.sh` sign ad-hoc on purpose (`CODESIGN_IDENTITY=-`): a certificate signature embeds its signing time, so only ad-hoc builds are byte-identical.
 
@@ -69,10 +69,11 @@ Diagnostic modes on the built binary (`Eavesdropper.app/Contents/MacOS/Eavesdrop
 | Flag | Shows |
 |---|---|
 | `--version` | The stamped version, build number and commit |
-| `--probe` | What call detection sees right now |
+| `--probe` | What call detection sees right now, each lane's switches, and which apps a call would film |
 | `--calendar [meeting URL]` | Runs the helper and shows which invite would match |
 | `--transcribe - [--speakers] < file.m4a` | The transcript of audio on stdin (the sandbox can't open arbitrary paths) |
-| `--listen-for <seconds>` | What Start Listening does, headless: records all system audio plus the mic, then transcribes and saves |
+| `--listen-for <seconds> [--video]` | What Start Listening does, headless: records all system audio plus the mic (and with `--video`, the screen), then transcribes and saves |
+| `--record <pid> <seconds> <folder> [--video]` | Records one process's sound plus the mic (and with `--video`, its windows), as during a call |
 | `--recover` | Finishes interrupted meetings (what launch does) and prints the outcome |
 | `--summarize < meeting.json` | On-device notes for a saved meeting |
 | `--render [meeting id] > page.png` | A PNG of a meeting's page as the window shows it (layout checks, README screenshot) |
@@ -98,6 +99,6 @@ A version is shippable when:
 
 - `VERSION` is bumped (semver) and has no existing `v<VERSION>` tag.
 - `./verify.sh` and `./verify-reproducible.sh` pass on the commit being released.
-- A live call has been recorded end to end with the build: both sides captured, transcript and speaker labels present, and the calendar title matched (or the timestamp fallback).
+- A live call has been recorded end to end with the build: both sides captured, transcript and speaker labels present, and the calendar title matched (or the timestamp fallback). A filmed call's `video.mov` plays with both sides of the sound in step with the picture.
 - README and this file describe the shipped behaviour, including known limits.
 - `./release.sh` has published the GitHub release: the zip, its SHA-256, and the tag on the released `main` commit.
