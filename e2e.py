@@ -2,6 +2,11 @@
 """End-to-end test of the installed app, one lane at a time, on real calls.
 
   ./e2e.py --lane listen|zoom|meet|whatsapp [--lane ...] [--app PATH] [--wait SECONDS]
+  ./e2e.py --check <meeting id prefix | newest>
+
+--check judges a real call that already happened (a 1:1 WhatsApp call with family, say): both sides recorded
+the whole call and were heard, both voices are in the transcript, notes, video (if the lane films) and the Drive
+copy are there. It prints lengths, loudness and line counts only, never what was said.
 
 For each lane the running app must do everything by itself: notice the call, record both sides (and film it
 when the lane's Record Video is on), transcribe, summarize, mix the full audio, write notes.md, and copy the
@@ -334,11 +339,119 @@ def _test_lane(app, lane, wait, app_name, drive_lane, ask, lane_id, checks, rest
     }
 
 
+def check_real(app, wanted):
+    """Checks a finished real call; returns (lane label, checks, scores). Prints no transcript text."""
+    checks = []
+
+    def check(ok, name, evidence):
+        checks.append({"ok": bool(ok), "name": name, "evidence": evidence})
+        print(f"  {'PASS' if ok else 'FAIL'} {name}  ({evidence})")
+
+    report = app.inspect(wanted)
+    m = report.get("meeting", {})
+    if not m:
+        check(False, "meeting found", f"no meeting {wanted}")
+        return wanted, checks, {}
+    print(f"meeting {m['id']}")
+    check(
+        report.get("status") == "done",
+        "transcribed",
+        f"status {report.get('status')} {m.get('error') or ''}".strip(),
+    )
+    start, end = (
+        datetime.fromisoformat(m[k].replace("Z", "+00:00")) if m.get(k) else None
+        for k in ("startedAt", "endedAt")
+    )
+    length = (end - start).total_seconds() if start and end else 0
+    for side in ("mic", "call", "audio"):
+        seconds = report.get(f"{side}_s", 0)
+        check(
+            abs(seconds - length) < 2.5,
+            f"{side} audio runs the whole call",
+            f"{seconds:.1f} s of {length:.1f} s",
+        )
+    check(
+        report.get("mic_db", -999) > -75,
+        "your mic was live",
+        f"{report.get('mic_db', -999):.0f} dB RMS",
+    )
+    check(
+        report.get("call_db", -999) > -60,
+        "the other side was heard",
+        f"{report.get('call_db', -999):.0f} dB RMS",
+    )
+    lines = m.get("transcript", [])
+    yours = sum(t.get("speaker") == "You" for t in lines)
+    theirs = len(lines) - yours
+    check(yours > 0, "your voice is in the transcript", f"{yours} lines")
+    check(theirs > 0, "their voice is in the transcript", f"{theirs} lines")
+    notes = (m.get("summary") or {}).get("text", "")
+    check(len(notes) > 40, "notes written automatically", f"{len(notes)} chars")
+    video = app.lane(m["app"])[1]
+    has_video = report.get("video_file") == "video.mov"
+    if video:
+        ok = (
+            has_video
+            and report.get("video_tracks") == 1
+            and report.get("audio_tracks") == 2
+            and abs(report.get("video_s", 0) - length) < 2.5
+        )
+        check(
+            ok,
+            "filmed: video.mov with picture and both sides",
+            f"{report.get('video_file')} {report.get('video_s', 0):.1f} s",
+        )
+    drive = m.get("drivePath") or ""
+    expected = DRIVE_FILES + (["video.mov"] if has_video else [])
+    missing = [f for f in expected if f not in report.get("drive_files", [])]
+    check(
+        "/My Drive/Eavesdropper/" in drive and not missing,
+        "copied to My Drive/Eavesdropper/",
+        drive.split("/My Drive/")[-1] + (f"; missing {missing}" if missing else ""),
+    )
+    lane = next((k for k, v in LANES.items() if v[0] == m["app"]), m["app"])
+    return (
+        f"{lane} (real call)",
+        checks,
+        {
+            "meeting": m["id"],
+            "seconds": round(length, 1),
+            "your_lines": yours,
+            "their_lines": theirs,
+            "video": has_video,
+        },
+    )
+
+
+def record_eval(version, lane, checks, scores):
+    os.makedirs(os.path.join(HERE, "evals"), exist_ok=True)
+    with open(os.path.join(HERE, "evals/e2e.jsonl"), "a") as f:
+        f.write(
+            json.dumps(
+                {
+                    "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                    "version": version,
+                    "lane": lane,
+                    "pass": all(c["ok"] for c in checks),
+                    "checks": sum(c["ok"] for c in checks),
+                    "of": len(checks),
+                    **scores,
+                }
+            )
+            + "\n"
+        )
+
+
 def main():
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
-    p.add_argument("--lane", action="append", choices=list(LANES), required=True)
+    p.add_argument("--lane", action="append", choices=list(LANES))
+    p.add_argument(
+        "--check",
+        metavar="MEETING",
+        help="judge a real call that already happened (id prefix or newest)",
+    )
     p.add_argument("--app", default="/Applications/Eavesdropper.app")
     p.add_argument(
         "--wait", type=int, default=180, help="seconds to wait for a call to start"
@@ -353,28 +466,20 @@ def main():
     app = App(a.app)
     version = app.run("--version").strip()
     print(version)
+    if a.check:
+        lane, checks, scores = check_real(app, a.check)
+        record_eval(version, lane, checks, scores)
+        ok = bool(checks) and all(c["ok"] for c in checks)
+        print(f"E2E: {'PASS' if ok else 'FAIL'} {lane}")
+        sys.exit(0 if ok else 1)
+    if not a.lane:
+        p.error("give --lane or --check")
     failed = []
     for lane in a.lane:
         result = test_lane(app, lane, a.wait)
         checks, scores = result if isinstance(result, tuple) else (result, {})
-        ok = all(c["ok"] for c in checks)
-        failed += [] if ok else [lane]
-        os.makedirs(os.path.join(HERE, "evals"), exist_ok=True)
-        with open(os.path.join(HERE, "evals/e2e.jsonl"), "a") as f:
-            f.write(
-                json.dumps(
-                    {
-                        "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-                        "version": version,
-                        "lane": lane,
-                        "pass": ok,
-                        "checks": sum(c["ok"] for c in checks),
-                        "of": len(checks),
-                        **scores,
-                    }
-                )
-                + "\n"
-            )
+        failed += [] if all(c["ok"] for c in checks) else [lane]
+        record_eval(version, lane, checks, scores)
     print(
         f"E2E: {'PASS' if not failed else 'FAIL'} {len(a.lane) - len(failed)}/{len(a.lane)} lanes"
         + (f" (failed: {', '.join(failed)})" if failed else "")
