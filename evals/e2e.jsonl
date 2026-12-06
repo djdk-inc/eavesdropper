@@ -1,1 +1,2 @@
 {"at": "2026-12-06T20:33:44+00:00", "version": "Eavesdropper 0.6.0 (build 25, 51419dc18f4b)", "lane": "listen", "pass": true, "checks": 9, "of": 9, "meeting": "2026-12-06T203316 Manual recording", "seconds": 19.0, "recall": 0.976, "facts": 5, "video": false}
+{"at": "2026-12-06T20:41:58+00:00", "version": "Eavesdropper 0.6.0 (build 25, 51419dc18f4b)", "lane": "meet", "pass": true, "checks": 9, "of": 9, "meeting": "2026-12-06T203405 Google Meet", "seconds": 457.0, "recall": 0.976, "facts": 5, "video": false}
