@@ -5,9 +5,17 @@ import Foundation
 /// Everything after a meeting is transcribed and saved, with nobody asking: notes from the on-device
 /// model, the full audio (both sides in one file), `notes.md`, and the copy in Google Drive.
 /// Each step that fails is logged and the rest still run; a meeting is never lost to a later step.
+/// A call nobody spoke in (isUnspoken) goes to the Trash instead, and never to Google Drive.
 func finishMeeting(_ id: String) async {
     guard var meeting = store.load(id) else { return }
     let folder = store.folder(for: id)
+    if isUnspoken(meeting) {
+        do {
+            try FileManager.default.trashItem(at: folder, resultingItemURL: nil)
+            log("nobody spoke in \(id); moved it to the Trash")
+        } catch { log("nobody spoke in \(id), but it couldn't go to the Trash: \(error)") }
+        return
+    }
     do { try await mixAudio(folder) } catch { log("kept mic and call apart: \(error)") }
     if meeting.summary == nil, !meeting.transcript.isEmpty {
         do {

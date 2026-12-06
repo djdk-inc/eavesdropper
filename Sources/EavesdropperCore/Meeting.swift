@@ -158,3 +158,11 @@ public struct MeetingStore: Sendable {
         }.sorted { $0.startedAt > $1.startedAt }
     }
 }
+
+/// A call nobody spoke in (one that rang unanswered, say): transcribed, and not a single line. It isn't kept.
+/// Start Listening is kept either way (you asked for it), and so is a meeting whose transcription failed.
+public func isUnspoken(_ meeting: Meeting) -> Bool {
+    meeting.app != .manual && meeting.status == .done && meeting.transcript.allSatisfy {
+        $0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+}

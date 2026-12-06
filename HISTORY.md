@@ -2,6 +2,10 @@
 
 Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
 
+## Calls nobody spoke in aren't kept (2026-12-06)
+
+- **An outgoing WhatsApp call is a "call" while it rings** (WhatsApp holds the mic and speakers), so one nobody answered was saved: 41 s, ringing on the call side, an empty transcript, and a Drive copy. Now a transcribed call with no speech goes to the Trash instead, and never to Drive. Start Listening is kept either way, and so is any meeting whose transcription failed.
+
 ## WhatsApp: your side in a helper process (2026-12-06)
 
 - **During a WhatsApp call the mic is only readable through voice processing** (the built-in mic turns into a raw 3-channel array at -83 dB; voice processing gives -46 dB). Voice processing reconfigures the audio of its own process, which stopped the call tap there: 0.5 s of an 84 s call side. So a WhatsApp call's mic runs in a copy of Eavesdropper (`--mic-helper`), started before the tap and stopped with it; measured on a live call, both sides 13.5 s of 12 s requested plus start-up, mic -55 dB. The helper dies with its parent (checked with `kill -9`).

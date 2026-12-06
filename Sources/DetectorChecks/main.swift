@@ -301,5 +301,23 @@ waMeeting.transcript = [TranscriptLine(start: 1, speaker: "You", text: "hi")]
 let page = notesMarkdown(waMeeting)
 expect(page.contains("## Summary\nWe agreed.") && page.contains("## Transcript") && page.contains("[00:01] You: hi") && page.contains("10 min"), "notes.md: notes then transcript")
 
+// A call nobody spoke in (rang unanswered) isn't kept; Start Listening and failed transcriptions are.
+var rang = Meeting(id: "2026-12-06T120500 WhatsApp", app: .whatsapp, startedAt: Date(timeIntervalSince1970: 0), meetingURL: nil)
+rang.status = .done
+expect(isUnspoken(rang), "unanswered call: no speech, not kept")
+rang.transcript = [TranscriptLine(start: 0, speaker: "Speaker 1", text: "  ")]
+expect(isUnspoken(rang), "unanswered call: blank lines count as no speech")
+waMeeting.status = .done
+expect(!isUnspoken(waMeeting), "a call with speech is kept")
+var listened = rang
+listened.app = .manual
+expect(!isUnspoken(listened), "Start Listening with no speech is kept")
+var broken = rang
+broken.status = .failed
+expect(!isUnspoken(broken), "a failed transcription is kept")
+var busy = rang
+busy.status = .transcribing
+expect(!isUnspoken(busy), "a call still transcribing is kept")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

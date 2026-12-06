@@ -72,7 +72,7 @@ Releases: `./release.sh` (see [AGENTS.md](AGENTS.md)). Every release is reproduc
 - Firefox isn't supported (its tabs can't be read).
 - WhatsApp calls are recorded from the WhatsApp app on this Mac. A call taken on the iPhone isn't: iOS lets no app record another app's call audio, and its screen recording mutes calls. Answer WhatsApp calls on the Mac to have them recorded.
 - During a WhatsApp call macOS hands other apps a nearly silent raw mic, so Eavesdropper records your side through Apple voice processing, in a second copy of itself (voice processing in the recorder would stop the call side). It's echo-cancelled: sound the Mac plays itself isn't on your side.
-- An outgoing WhatsApp call is recorded from the moment it rings, since WhatsApp holds the mic and speakers then; a call nobody answers is saved too, with an empty transcript.
+- An outgoing WhatsApp call is recorded from the moment it rings, since WhatsApp holds the mic and speakers then; a call nobody answers, or any call with no speech, goes to the Trash once transcribed and isn't copied to Drive (Start Listening recordings are kept).
 - A muted WhatsApp call can stop using the mic; if it stays muted for more than ~3 s the recording ends and a new one starts when you unmute.
 - Video follows the display that showed most of the call's windows when the call started; moving the call window to another display mid-call leaves it out of the picture.
 - With Meet or Zoom in a browser, every window of that browser on the filmed display is in the picture, not only the meeting tab.
