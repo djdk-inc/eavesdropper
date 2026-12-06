@@ -285,6 +285,17 @@ if let i = args.firstIndex(of: "--finish"), i + 1 < args.count {
     RunLoop.main.run()
 }
 
+/// `--delete <meeting id>`: moves a meeting's folder, and its Google Drive copy, to the Trash.
+if let i = args.firstIndex(of: "--delete"), i + 1 < args.count {
+    guard let meeting = store.load(args[i + 1]) else { print("no meeting \(args[i + 1])"); exit(1) }
+    for folder in [store.folder(for: meeting.id)] + (meeting.drivePath.map { [URL(fileURLWithPath: $0)] } ?? []) {
+        do { try FileManager.default.trashItem(at: folder, resultingItemURL: nil); print("trashed \(folder.path)") } catch {
+            print("could not trash \(folder.path): \(error.localizedDescription)")
+        }
+    }
+    exit(0)
+}
+
 /// `--meetings`: every saved meeting, newest first, one `<id>\t<status>` line each. Scripts ask the app (this and
 /// `--inspect`) instead of reading its container: macOS guards that as Eavesdropper's data, and would ask the
 /// terminal or agent running the script for access to it.
