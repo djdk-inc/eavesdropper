@@ -240,18 +240,20 @@ expect(detectCall(processes: [proc(8, "desktop.WhatsApp", input: true, output: t
 
 // Lanes: each call app is its own lane, recorded and filmed per its switches
 expect(CallApp.lanes == [.zoom, .meet, .whatsapp, .manual], "FR-1: lanes in menu order")
-expect(laneSettings(.zoom) { _ in nil } == LaneSettings(record: false, video: false), "FR-1: Zoom: off by default")
-expect(laneSettings(.meet) { _ in nil } == LaneSettings(record: false, video: false), "FR-1: Meet: off by default")
+expect(laneSettings(.zoom) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Zoom: sound recorded by default, no video")
+expect(laneSettings(.meet) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Meet: sound recorded by default, no video")
 expect(laneSettings(.whatsapp) { _ in nil } == LaneSettings(record: true, video: true), "FR-1: WhatsApp: recorded with video by default")
 expect(laneSettings(.manual) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Start Listening: no video by default")
 let stored = [laneKey(.zoom, .record): true, laneKey(.zoom, .video): true, laneKey(.whatsapp, .video): false, laneKey(.meet, .record): true]
 expect(laneSettings(.zoom) { stored[$0] } == LaneSettings(record: true, video: true), "FR-1: Zoom switched on, with video")
 expect(laneSettings(.meet) { stored[$0] } == LaneSettings(record: true, video: false), "FR-1: Meet switched on, sound only")
 let byDefault: (CallApp) -> Bool = { laneSettings($0) { _ in nil }.record }
-expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab] }, recording: byDefault) == nil,
-       "FR-1: Meet call not recorded by default")
-expect(detectCall(processes: [proc(1, "us.zoom.xos", input: true, output: true)], tabURLs: noTabs, recording: byDefault) == nil,
-       "FR-1: Zoom call not recorded by default")
+expect(detectCall(processes: [proc(2, "com.google.Chrome.helper", input: true)], tabURLs: { _ in [meetTab] }, recording: byDefault)?.app == .meet,
+       "FR-1: Meet call recorded by default")
+expect(detectCall(processes: [proc(1, "us.zoom.xos", input: true, output: true)], tabURLs: noTabs, recording: byDefault)?.app == .zoom,
+       "FR-1: Zoom call recorded by default")
+let zoomOff = [laneKey(.zoom, .record): false]
+expect(laneSettings(.zoom) { zoomOff[$0] } == LaneSettings(record: false, video: false), "FR-1: Zoom switched off")
 expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true)], tabURLs: noTabs, recording: byDefault)?.app == .whatsapp,
        "FR-1: WhatsApp call recorded by default")
 expect(laneSettings(.whatsapp) { stored[$0] } == LaneSettings(record: true, video: false), "FR-1: WhatsApp video switched off")
