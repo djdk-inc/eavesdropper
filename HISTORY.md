@@ -2,6 +2,11 @@
 
 Why Eavesdropper's behavior is the way it is, newest first. `PRODUCT.md` holds the feature requests; `README.md` the behavior.
 
+## WhatsApp: your side in a helper process (2026-12-06)
+
+- **During a WhatsApp call the mic is only readable through voice processing** (the built-in mic turns into a raw 3-channel array at -83 dB; voice processing gives -46 dB). Voice processing reconfigures the audio of its own process, which stopped the call tap there: 0.5 s of an 84 s call side. So a WhatsApp call's mic runs in a copy of Eavesdropper (`--mic-helper`), started before the tap and stopped with it; measured on a live call, both sides 13.5 s of 12 s requested plus start-up, mic -55 dB. The helper dies with its parent (checked with `kill -9`).
+- **The test call is generated, not placed by hand.** `test/whatsapp_guest.mjs` joins a WhatsApp call link as a web guest from a throwaway Chrome profile whose fake mic plays the test speech; the host admits it.
+
 ## Zoom and Meet are off by default (2026-12-06)
 
 - **Interviews happen on Zoom and Meet**, and David doesn't want a recording made by default to look like cheating. Both lanes start with Record Calls off and are switched on from the menu; WhatsApp stays on, with video. `e2e.py` proves it on a real call: the call is ignored while the lane is at its default, then recorded once `--lane <id> record on` switches it (and the switch is put back after).

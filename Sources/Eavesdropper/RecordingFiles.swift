@@ -38,6 +38,19 @@ func compressRecording(_ folder: URL, _ side: String) throws {
     try FileManager.default.removeItem(at: caf)
 }
 
+/// The RMS level of an audio file in dB (first channel), or nil if it can't be read; -inf when every sample is zero.
+func loudness(_ file: URL) -> Double? {
+    guard let audio = try? AVAudioFile(forReading: file),
+          let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 65_536) else { return nil }
+    var squares = 0.0, frames = 0
+    while audio.framePosition < audio.length, (try? audio.read(into: buffer)) != nil, buffer.frameLength > 0 {
+        guard let data = buffer.floatChannelData?[0] else { return nil }
+        for f in 0..<Int(buffer.frameLength) { squares += Double(data[f] * data[f]) }
+        frames += Int(buffer.frameLength)
+    }
+    return frames > 0 ? 10 * log10(squares / Double(frames)) : nil
+}
+
 /// When a meeting's audio or video was last written, for meetings cut off before they could note their end.
 func lastWritten(_ folder: URL) -> Date? {
     (["mic", "call"].map { recordingFile(folder, $0) } + [folder.appendingPathComponent("screen.mov")]).compactMap { file in

@@ -85,6 +85,22 @@ func recoverUnfinished(except current: String?) async {
 let args = CommandLine.arguments
 claimOwnPermissions(args)
 
+/// `--mic-helper <folder> <origin host time>`: the voice-processed mic of a WhatsApp call (MicHelper), run by the
+/// recorder in its own process; prints "ready" once recording and stops on SIGTERM.
+if let i = args.firstIndex(of: "--mic-helper"), i + 2 < args.count, let origin = UInt64(args[i + 2]) {
+    let mic = try MicRecorder(folder: URL(fileURLWithPath: args[i + 1]), origin: origin, voiceProcessing: true)
+    print("ready")
+    fflush(stdout)
+    signal(SIGTERM, SIG_IGN)
+    let stop = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+    stop.setEventHandler {
+        mic.stop()
+        exit(0)
+    }
+    stop.resume()
+    RunLoop.main.run()
+}
+
 /// `--recover`: finish every interrupted meeting and print the outcome.
 if args.contains("--recover") {
     Task {
@@ -253,19 +269,25 @@ if let i = args.firstIndex(of: "--listen-for"), i + 1 < args.count, let seconds 
     RunLoop.main.run()
 }
 
-/// `--record <pid> <seconds> <folder> [--video]`: record one process's sound plus the mic, as during a call;
-/// with `--video`, film that app's windows too.
+/// `--record <pid> <seconds> <folder> [--video] [--vp]`: record one process's sound plus the mic, as during a call,
+/// and print each side's length and loudness; `--video` films that app's windows too, `--vp` uses voice processing.
 if let i = args.firstIndex(of: "--record"), i + 3 < args.count, let pid = Int32(args[i + 1]), let seconds = Double(args[i + 2]) {
     let ids = audioProcesses().filter { $0.pid == pid }.map(\.objectID)
     guard !ids.isEmpty else { print("pid \(pid) has no audio"); exit(1) }
     let call = Call(app: .zoom, processObjectIDs: ids)
     let owner = audioProcesses().first { $0.pid == pid }.map { [$0.bundleID] } ?? []
-    let recorder = try CallRecorder(call: call, folder: URL(fileURLWithPath: args[i + 3]), video: args.contains("--video") ? owner : nil)
+    let recorder = try CallRecorder(call: call, folder: URL(fileURLWithPath: args[i + 3]), video: args.contains("--video") ? owner : nil,
+                                    voiceProcessing: args.contains("--vp"))
     DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
         recorder.stop()
         Task {
             await recorder.videoWritten?.value
             print("recorded to \(recorder.folder.path)")
+            for side in ["mic", "call"] {
+                let file = recordingFile(recorder.folder, side)
+                let length = (try? AVAudioFile(forReading: file)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? 0
+                print("\(side)   \(String(format: "%.1f", length)) s, \(loudness(file).map { String(format: "%.0f dB", $0) } ?? "?")")
+            }
             exit(0)
         }
     }
@@ -356,7 +378,7 @@ if args.contains("--meetings") {
 }
 
 /// `--inspect <meeting id prefix | newest>`: one JSON line about a saved meeting's files, for scripted checks:
-/// status, lines, each audio file's length (mic, call, mixed audio), the video's file, length and track counts, the folder's
+/// status, lines, each audio file's length and loudness (`<side>_db`, RMS; -999 for pure silence), the video's file, length and track counts, the folder's
 /// `files`, the Google Drive copy's `drive_files`, and `meeting`, its meeting.json.
 if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
     Task {
@@ -372,6 +394,7 @@ if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
             let file = recordingFile(folder, side)
             if FileManager.default.fileExists(atPath: file.path), let length = try? await AVURLAsset(url: file).load(.duration) {
                 report["\(side)_s"] = length.seconds
+                if let level = loudness(file) { report["\(side)_db"] = level.isFinite ? level : -999 } // JSON has no -inf
             }
         }
         report["files"] = (try? FileManager.default.contentsOfDirectory(atPath: folder.path))?.sorted() ?? []

@@ -13,7 +13,9 @@ meeting to My Drive/Eavesdropper/<lane>/. The script only makes the call happen 
 
 Zoom and Meet are off by default, so for them the script first checks the live call is NOT recorded, then
 switches the lane's Record Calls on (as the menu does, via --lane), checks it is, and puts the switch back.
-  whatsapp  place a WhatsApp call in the WhatsApp app.
+  whatsapp  place a WhatsApp call in the WhatsApp app. With --whatsapp-link (a call link you joined in the app),
+            the far side is automatic: a throwaway Chrome joins the link from the web and speaks the script
+            (test/whatsapp_guest.mjs), since WhatsApp's echo cancellation removes the Mac's own playback.
 
 Once the app has the call, the Mac says a short script out loud (the mic hears it); then hang up or close the
 tab. Every check reads the app's own report (--meetings, --inspect), never its container or the Drive folder,
@@ -26,6 +28,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 
@@ -42,6 +45,7 @@ SCRIPT = ("Hello everyone, this is the Eavesdropper end to end test. "
           "Priya will send the budget spreadsheet to Marcus by Friday. "
           "The open question is whether the warehouse lease renews in April.")
 FACTS = ["march", "budget", "priya", "marcus", "warehouse"]  # what good notes keep
+GUEST = {}
 DRIVE_FILES = ["notes.md", "audio.m4a", "mic.m4a", "call.m4a", "meeting.json"]
 
 
@@ -142,12 +146,24 @@ def _test_lane(app, lane, wait, app_name, drive_lane, ask, lane_id, checks, rest
         return checks
     meeting_id = started[-1]
     time.sleep(2)
-    subprocess.run(["say", "-r", "170", SCRIPT])
+    if lane == "whatsapp" and GUEST.get("link"):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = os.path.join(tmp, "speech.wav")
+            subprocess.run(["say", "-r", "170", "-o", wav, "--data-format=LEI16@48000", SCRIPT], check=True)
+            print("  → a web guest is asking to join: Approve it in WhatsApp")
+            guest = subprocess.run(["node", os.path.join(HERE, "test/whatsapp_guest.mjs"), GUEST["link"], wav, "--seconds", "25"],
+                                   capture_output=True, text=True, timeout=400)
+            joined = guest.returncode == 0 and "admitted" in guest.stdout
+            check(joined, "a guest joined the call from the web and spoke (host approved it)", "admitted" if joined else (guest.stdout + guest.stderr)[-300:])
+    else:
+        subprocess.run(["say", "-r", "170", SCRIPT])
     time.sleep(2)
     if lane == "listen":
         app.run("--control", "stop")
     else:
         print("  → hang up / close the tab now; waiting for the app to finish…")
+        if lane == "whatsapp" and GUEST.get("link"):
+            print("  (the guest has left; end the call in WhatsApp)")
     done = wait_for(lambda: app.meetings().get(meeting_id) in ("done", "failed"), wait + 600, every=3)
     # The meeting is "done" once transcribed; notes, mixed audio and the Drive copy follow right after.
     report = wait_for(lambda: (lambda r: r if r.get("meeting", {}).get("drivePath") else None)(app.inspect(meeting_id)), 180, every=3) \
@@ -158,6 +174,8 @@ def _test_lane(app, lane, wait, app_name, drive_lane, ask, lane_id, checks, rest
     for side in ("mic", "call", "audio"):
         seconds = report.get(f"{side}_s", 0)
         check(abs(seconds - length) < 2.5, f"{side} audio runs the whole meeting", f"{seconds:.1f} s of {length:.1f} s")
+    mic_db = report.get("mic_db", float("-inf"))
+    check(mic_db > -75, "your mic was live (not silence)", f"mic {mic_db:.0f} dB RMS")
     said = words(SCRIPT)
     heard = set(words(" ".join(t["text"] for t in m.get("transcript", []))))
     recall = sum(w in heard for w in said) / len(said)
@@ -184,7 +202,9 @@ def main():
     p.add_argument("--lane", action="append", choices=list(LANES), required=True)
     p.add_argument("--app", default="/Applications/Eavesdropper.app")
     p.add_argument("--wait", type=int, default=180, help="seconds to wait for a call to start")
+    p.add_argument("--whatsapp-link", help="a WhatsApp call link joined in the app: a web guest joins and speaks")
     a = p.parse_args()
+    GUEST["link"] = a.whatsapp_link
     sys.stdout.reconfigure(line_buffering=True)
     app = App(a.app)
     version = app.run("--version").strip()
