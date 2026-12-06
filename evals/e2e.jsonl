@@ -2,3 +2,5 @@
 {"at": "2026-12-06T20:41:58+00:00", "version": "Eavesdropper 0.6.0 (build 25, 51419dc18f4b)", "lane": "meet", "pass": true, "checks": 9, "of": 9, "meeting": "2026-12-06T203405 Google Meet", "seconds": 457.0, "recall": 0.976, "facts": 5, "video": false}
 {"at": "2026-12-06T21:09:58+00:00", "version": "Eavesdropper 0.6.0 (build 25, 51419dc18f4b)", "lane": "zoom", "pass": false, "checks": 0, "of": 1}
 {"at": "2026-12-06T21:13:00+00:00", "version": "Eavesdropper 0.6.0 (build 25, 51419dc18f4b)", "lane": "whatsapp", "pass": false, "checks": 0, "of": 1}
+{"at": "2026-12-06T21:22:16+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "meet", "pass": true, "checks": 11, "of": 11, "meeting": "2026-12-06T212119 Google Meet", "seconds": 45.0, "recall": 0.976, "facts": 5, "video": false}
+{"at": "2026-12-06T21:22:57+00:00", "version": "Eavesdropper 0.7.0 (build 30, 7790b3579808)", "lane": "listen", "pass": true, "checks": 9, "of": 9, "meeting": "2026-12-06T212225 Manual recording", "seconds": 19.0, "recall": 0.976, "facts": 4, "video": false}
