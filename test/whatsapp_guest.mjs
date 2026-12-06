@@ -23,7 +23,9 @@ const profile = mkdtempSync(join(process.env.TMPDIR || tmpdir(), "wa-guest-"));
 const chrome = spawn(CHROME, [
   `--user-data-dir=${profile}`, `--remote-debugging-port=${PORT}`, "--no-first-run", "--no-default-browser-check",
   "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${resolve(wav)}`,
-  "--autoplay-policy=no-user-gesture-required", "--window-size=1100,800", link,
+  "--autoplay-policy=no-user-gesture-required",
+  // The audio service's sandbox can't open the WAV, and the fake mic then sends silence (measured -180 dB in the page).
+  "--disable-features=AudioServiceSandbox,AudioServiceOutOfProcess", "--window-size=1100,800", link,
 ], { stdio: "ignore" });
 const quit = () => { try { chrome.kill("SIGTERM"); } catch {} setTimeout(() => rmSync(profile, { recursive: true, force: true }), 1500); };
 process.on("SIGINT", () => { quit(); process.exit(130); });
@@ -84,6 +86,10 @@ for (let waited = 0; waited < 180 && !admitted; waited += 2) {
   if (!admitted) await sleep(2000);
 }
 if (!admitted) { console.log("never let in"); quit(); process.exit(1); }
+// Guests can come in muted: unmute, then report the controls so a silent far side is easy to explain.
+const unmuted = await evaluate(clickLabel(/^(unmute|turn on (the )?mic(rophone)?|unmute microphone)$/i));
+if (unmuted) console.log(`clicked ${unmuted}`);
+console.log(`controls: ${(await evaluate(describe)).buttons.join(" | ")}`);
 console.log(`admitted; in the call for ${seconds} s`);
 await sleep(seconds * 1000);
 quit();
