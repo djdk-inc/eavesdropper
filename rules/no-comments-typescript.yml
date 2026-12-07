@@ -1,9 +1,0 @@
-id: no-comments-typescript
-language: typescript
-severity: error
-message: "No comments in code: remove it, or mark it 'exception: <reason>'. Reasons go in HISTORY.md."
-rule:
-  all:
-    - kind: comment
-    - not:
-        regex: '^#!|exception:'

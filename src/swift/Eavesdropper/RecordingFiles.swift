@@ -9,12 +9,14 @@ func recordingFile(_ folder: URL, _ side: String) -> URL {
 func compressRecording(_ folder: URL, _ side: String) throws {
     let caf = folder.appendingPathComponent("\(side).caf")
     let m4a = folder.appendingPathComponent("\(side).m4a")
+    let partial = folder.appendingPathComponent("\(side).partial.m4a")
     guard FileManager.default.fileExists(atPath: caf.path) else { return }
+    defer { try? FileManager.default.removeItem(at: partial) }
     let input = try AVAudioFile(forReading: caf)
     let format = input.processingFormat
     do {
         let output = try AVAudioFile(
-            forWriting: m4a,
+            forWriting: partial,
             settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: format.sampleRate, AVNumberOfChannelsKey: format.channelCount],
             commonFormat: format.commonFormat,
             interleaved: format.isInterleaved
@@ -26,11 +28,13 @@ func compressRecording(_ folder: URL, _ side: String) throws {
             try output.write(from: buffer)
         }
     }
-    let written = try AVAudioFile(forReading: m4a)
+    let written = try AVAudioFile(forReading: partial)
     let seconds = { (f: AVAudioFile) in Double(f.length) / f.fileFormat.sampleRate }
     guard abs(seconds(written) - seconds(input)) < 1 else {
         throw RecorderError.coreAudio("compressing \(side) (\(seconds(written)) s of \(seconds(input)) s)", -1)
     }
+    try? FileManager.default.removeItem(at: m4a)
+    try FileManager.default.moveItem(at: partial, to: m4a)
     try FileManager.default.removeItem(at: caf)
 }
 

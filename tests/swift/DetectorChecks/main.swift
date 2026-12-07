@@ -52,6 +52,15 @@ expect(d.observe(call) == nil, "one hit doesn't start")
 expect(d.observe(call) == .started(call), "two hits start")
 expect(d.observe(nil) == nil && d.observe(call) == nil, "a short gap doesn't end")
 expect(d.observe(nil) == nil && d.observe(nil) == nil && d.observe(nil) == .ended(call), "three misses end")
+let meetCall = Call(app: .meet, processObjectIDs: [7])
+var handoff = CallDebouncer(startAfter: 2, stopAfter: 3)
+_ = handoff.observe(call)
+_ = handoff.observe(call)
+let switched = (1...3).map { _ in handoff.observe(meetCall) }
+expect(switched == [nil, nil, .ended(call)], "a different app's call ends the current one after the stop delay")
+expect(handoff.observe(meetCall) == nil && handoff.observe(meetCall) == .started(meetCall), "then the new call starts")
+var pooled = CallDebouncer(startAfter: 2, stopAfter: 3)
+expect(pooled.observe(call) == nil && pooled.observe(meetCall) == nil, "hits from two different apps don't add up to a start")
 
 expect(meetingKey(meetTab) == "abc-defg-hij", "Meet code from room URL")
 expect(meetingKey(URL(string: "https://us02web.zoom.us/j/81234567890?pwd=abc#success")!) == "81234567890", "Zoom ID from launcher tab (Zoom app route)")
@@ -112,6 +121,10 @@ expect(events[3].isAllDay, "all-day event")
 let at = { (iso: String) in ISO8601DateFormatter().date(from: iso)! }
 expect(findEvent(in: events, app: .meet, meetingKey: "abc-defg-hij", at: at("2026-11-25T18:05:00Z"))?.title == "Design review, Q4", "Meet call matched by code")
 expect(findEvent(in: events, app: .zoom, meetingKey: "81234567890", at: at("2026-11-25T17:02:00Z"))?.title == "Weekly sync", "recurring Zoom matched by ID")
+let weekly = findEvent(in: events, app: .zoom, meetingKey: "81234567890", at: at("2026-11-25T17:02:00Z"))
+expect(weekly?.start == at("2026-11-25T17:00:00Z") && weekly?.end == at("2026-11-25T17:30:00Z"), "recurring invite copies today's occurrence time, not the series' first date")
+let summer = findEvent(in: events, app: .zoom, meetingKey: "81234567890", at: at("2026-07-06T17:02:00Z"))
+expect(summer?.start == at("2026-07-06T17:00:00Z"), "a UTC recurring invite keeps its UTC time across daylight saving")
 expect(findEvent(in: events, app: .zoom, meetingKey: nil, at: at("2026-11-25T18:30:00Z"))?.title == "Design review, Q4", "no key: event with a link happening now wins")
 expect(findEvent(in: events, app: .zoom, meetingKey: nil, at: at("2026-11-25T18:45:00Z")).map(\.title) != "Out of office", "all-day never matched")
 expect(findEvent(in: events, app: .meet, meetingKey: "zzz-zzzz-zzz", at: at("2026-11-25T23:00:00Z")) == nil, "nothing matches → nil")
@@ -208,6 +221,8 @@ expect(silenceToInsert(written: 0, elapsed: 0.5, sampleRate: 48_000) == 24_000, 
 
 let waCall = detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")], tabURLs: noTabs)
 expect(waCall == Call(app: .whatsapp, processObjectIDs: [8, 9]), "FR-1: WhatsApp call (mic and speakers)")
+let waAndMeet = [proc(8, "net.whatsapp.WhatsApp", input: true, output: true), proc(2, "com.google.Chrome.helper", output: true)]
+expect(detectCall(processes: waAndMeet, tabURLs: { _ in [meetTab] }, prefer: .whatsapp)?.app == .whatsapp, "an ongoing WhatsApp call keeps recording when a Meet tab also plays audio")
 expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note being recorded is not a call")
 expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", output: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note playing is not a call")
 expect(detectCall(processes: [proc(8, "desktop.WhatsApp", input: true, output: true)], tabURLs: noTabs)?.app == .whatsapp, "FR-1: older WhatsApp desktop app")
@@ -248,7 +263,8 @@ expect(capturedApps(for: Call(app: .meet, processObjectIDs: [5], meetingURL: mee
        "FR-1: Meet in Safari: Safari's windows, not WebKit's")
 expect(capturedApps(for: waCall!, processes: [proc(8, "net.whatsapp.WhatsApp"), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")]) == ["net.whatsapp.WhatsApp"],
        "FR-1: WhatsApp: WhatsApp's windows")
-expect(capturedApps(for: Call(app: .manual, processObjectIDs: []), processes: []).isEmpty, "FR-1: Start Listening: the whole screen")
+expect(capturedApps(for: Call(app: .manual, processObjectIDs: []), processes: []) == [], "FR-1: Start Listening: the whole screen")
+expect(capturedApps(for: Call(app: .whatsapp, processObjectIDs: [8]), processes: []) == nil, "a call whose app vanished is not filmed, never the whole screen")
 
 expect(videoSize(width: 3024, height: 1964) == (1920, 1246), "FR-1: Retina display scaled to 1920 wide (\(videoSize(width: 3024, height: 1964)))")
 expect(videoSize(width: 1280, height: 721) == (1280, 720), "FR-1: small frame kept, rounded to even")

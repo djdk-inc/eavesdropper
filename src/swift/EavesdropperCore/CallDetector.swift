@@ -99,7 +99,11 @@ public func meeting(at url: URL) -> CallApp? {
     return nil
 }
 
-public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL], recording: (CallApp) -> Bool = { _ in true }) -> Call? {
+public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL], prefer: CallApp? = nil,
+                       recording: (CallApp) -> Bool = { _ in true }) -> Call? {
+    if let prefer, let kept = detectCall(processes: processes, tabURLs: tabURLs, recording: { $0 == prefer && recording($0) }) {
+        return kept
+    }
     let active = processes.filter(\.isActive)
 
     let zoom = active.filter { $0.bundleID.hasPrefix(zoomBundlePrefix) }
@@ -123,18 +127,19 @@ public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL], r
     return nil
 }
 
-public func capturedApps(for call: Call, processes: [AudioProcess]) -> [String] {
+public func capturedApps(for call: Call, processes: [AudioProcess]) -> [String]? {
     guard call.app != .manual else { return [] }
     let owners = processes.filter { call.processObjectIDs.contains($0.objectID) }.compactMap { process -> String? in
         if let browser = Browser.allCases.first(where: { $0.owns(process) }) { return browser.appBundleID }
         if process.bundleID.hasPrefix(zoomBundlePrefix) { return zoomBundlePrefix }
         return whatsAppBundlePrefixes.first { process.bundleID.hasPrefix($0) }
     }
-    return Array(Set(owners)).sorted()
+    return owners.isEmpty ? nil : Array(Set(owners)).sorted()
 }
 
 public struct CallDebouncer {
     public private(set) var current: Call?
+    private var candidate: CallApp?
     private var hits = 0
     private var misses = 0
     let startAfter: Int
@@ -148,21 +153,29 @@ public struct CallDebouncer {
     public enum Change: Equatable { case started(Call), ended(Call) }
 
     public mutating func observe(_ call: Call?) -> Change? {
-        if let call {
-            misses = 0
-            hits += 1
-            if current == nil, hits >= startAfter {
-                current = call
-                return .started(call)
+        if let ongoing = current {
+            if call?.app == ongoing.app {
+                misses = 0
+                return nil
             }
-        } else {
-            hits = 0
             misses += 1
-            if let ended = current, misses >= stopAfter {
-                current = nil
-                return .ended(ended)
-            }
+            guard misses >= stopAfter else { return nil }
+            current = nil
+            candidate = nil
+            hits = 0
+            return .ended(ongoing)
         }
-        return nil
+        guard let call else {
+            candidate = nil
+            hits = 0
+            return nil
+        }
+        hits = call.app == candidate ? hits + 1 : 1
+        candidate = call.app
+        guard hits >= startAfter else { return nil }
+        current = call
+        misses = 0
+        hits = 0
+        return .started(call)
     }
 }

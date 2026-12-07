@@ -1,0 +1,150 @@
+diff -ruN a/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerManager.swift b/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerManager.swift
+--- a/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerManager.swift	2026-12-07 09:20:04
++++ b/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerManager.swift	2026-12-07 09:20:04
+@@ -586,7 +586,7 @@
+ 
+     private func purgeDiarizerRepo(at baseDirectory: URL) throws {
+         let repoDirectory = baseDirectory.appendingPathComponent(
+-            Repo.diarizer.folderName,
++            "speaker-diarization",
+             isDirectory: true
+         )
+         if FileManager.default.fileExists(atPath: repoDirectory.path) {
+diff -ruN a/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerModels.swift b/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerModels.swift
+--- a/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerModels.swift	2026-12-07 09:20:04
++++ b/Sources/FluidAudio/Diarizer/Offline/Core/OfflineDiarizerModels.swift	2026-12-07 09:20:04
+@@ -68,6 +68,25 @@
+         self.compilationDuration = compilationDuration
+     }
+ 
++    /// Eavesdropper: models load only from a local folder (bundled in the app); nothing is downloaded.
++    /// Accepts the folder itself or one holding a `speaker-diarization` subfolder.
++    private static func loadLocalModels(
++        _ names: [String], from directory: URL, computeUnits: MLComputeUnits
++    ) throws -> [String: MLModel] {
++        let configuration = MLModelConfiguration()
++        configuration.computeUnits = computeUnits
++        var models: [String: MLModel] = [:]
++        for name in names {
++            let candidates = [directory, directory.appendingPathComponent("speaker-diarization", isDirectory: true)]
++                .map { $0.appendingPathComponent(name, isDirectory: true) }
++            guard let url = candidates.first(where: { FileManager.default.fileExists(atPath: $0.path) }) else {
++                throw OfflineDiarizationError.modelNotLoaded(name)
++            }
++            models[name] = try MLModel(contentsOf: url, configuration: configuration)
++        }
++        return models
++    }
++
+     public static func defaultModelsDirectory() -> URL {
+         MLModelConfigurationUtils.defaultModelsDirectory()
+     }
+@@ -93,14 +112,8 @@
+             ModelNames.OfflineDiarizer.pldaRhoPath,
+         ]
+ 
+-        let segmentationEmbeddingModels = try await ModelHub.loadModels(
+-            .diarizer,
+-            modelNames: segmentationAndEmbeddingNames,
+-            directory: modelsDirectory,
+-            computeUnits: inferenceComputeUnits,
+-            variant: "offline",
+-            progressHandler: progressHandler
+-        )
++        let segmentationEmbeddingModels = try loadLocalModels(
++            segmentationAndEmbeddingNames, from: modelsDirectory, computeUnits: inferenceComputeUnits)
+ 
+         guard let segmentation = segmentationEmbeddingModels[ModelNames.OfflineDiarizer.segmentationPath] else {
+             throw OfflineDiarizationError.modelNotLoaded(ModelNames.OfflineDiarizer.segmentation)
+@@ -117,14 +130,8 @@
+         // the #878 harness reports no crash under GPU-enabled routing even though
+         // FBank stays pinned here.
+         let fbankComputeUnits: MLComputeUnits = .cpuOnly
+-        let fbankModels = try await ModelHub.loadModels(
+-            .diarizer,
+-            modelNames: [ModelNames.OfflineDiarizer.fbankPath],
+-            directory: modelsDirectory,
+-            computeUnits: fbankComputeUnits,
+-            variant: "offline",
+-            progressHandler: progressHandler
+-        )
++        let fbankModels = try loadLocalModels(
++            [ModelNames.OfflineDiarizer.fbankPath], from: modelsDirectory, computeUnits: fbankComputeUnits)
+         guard let fbank = fbankModels[ModelNames.OfflineDiarizer.fbankPath] else {
+             throw OfflineDiarizationError.modelNotLoaded(ModelNames.OfflineDiarizer.fbank)
+         }
+diff -ruN a/Sources/FluidAudio/ModelNames.swift b/Sources/FluidAudio/ModelNames.swift
+--- a/Sources/FluidAudio/ModelNames.swift	1969-12-31 16:00:00
++++ b/Sources/FluidAudio/ModelNames.swift	2026-12-07 09:20:04
+@@ -0,0 +1,26 @@
++// Trimmed for Eavesdropper: only the offline diarizer's file names.
++// (Upstream ModelNames.swift lists every FluidAudio model family.)
++
++public enum ModelNames {
++    public enum OfflineDiarizer {
++        public static let segmentation = "Segmentation"
++        public static let fbank = "FBank"
++        public static let embedding = "Embedding"
++        public static let pldaRho = "PldaRho"
++        public static let pldaParameters = "plda-parameters.json"
++
++        public static let segmentationFile = segmentation + ".mlmodelc"
++        public static let fbankFile = fbank + ".mlmodelc"
++        public static let embeddingFile = embedding + ".mlmodelc"
++        public static let pldaRhoFile = pldaRho + ".mlmodelc"
++
++        public static let segmentationPath = segmentationFile
++        public static let fbankPath = fbankFile
++        public static let embeddingPath = embeddingFile
++        public static let pldaRhoPath = pldaRhoFile
++
++        public static let requiredModels: Set<String> = [
++            segmentationPath, fbankPath, embeddingPath, pldaRhoPath, pldaParameters,
++        ]
++    }
++}
+diff -ruN a/Sources/FluidAudio/Shared/MLModelConfigurationUtils.swift b/Sources/FluidAudio/Shared/MLModelConfigurationUtils.swift
+--- a/Sources/FluidAudio/Shared/MLModelConfigurationUtils.swift	2026-12-07 09:20:04
++++ b/Sources/FluidAudio/Shared/MLModelConfigurationUtils.swift	2026-12-07 09:20:04
+@@ -29,20 +29,9 @@
+         return config
+     }
+ 
+-    /// Default models directory under Application Support.
+-    ///
+-    /// - Parameter repo: Optional repository whose `folderName` is appended. When `nil`,
+-    ///   returns `~/Library/Application Support/FluidAudio/Models/`.
+-    /// - Returns: URL for the models directory.
+-    public static func defaultModelsDirectory(for repo: Repo? = nil) -> URL {
++    /// Default models directory under Application Support (Eavesdropper passes its bundled folder instead).
++    public static func defaultModelsDirectory() -> URL {
+         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+-        var url =
+-            base
+-            .appendingPathComponent("FluidAudio", isDirectory: true)
+-            .appendingPathComponent("Models", isDirectory: true)
+-        if let repo {
+-            url = url.appendingPathComponent(repo.folderName, isDirectory: true)
+-        }
+-        return url
++        return base.appendingPathComponent("FluidAudio", isDirectory: true).appendingPathComponent("Models", isDirectory: true)
+     }
+ }
+diff -ruN a/Sources/FluidAudio/Shared/Math/BlasIndex.swift b/Sources/FluidAudio/Shared/Math/BlasIndex.swift
+--- a/Sources/FluidAudio/Shared/Math/BlasIndex.swift	2026-12-07 09:20:04
++++ b/Sources/FluidAudio/Shared/Math/BlasIndex.swift	2026-12-07 09:20:04
+@@ -5,7 +5,7 @@
+ @inline(__always)
+ func makeBlasIndex(_ value: Int, label: String) throws -> BlasIndex {
+     guard let cast = BlasIndex(exactly: value) else {
+-        throw ASRError.processingFailed("\(label) exceeds supported range")
++        throw OfflineDiarizationError.processingFailed("\(label) exceeds supported range")
+     }
+     return cast
+ }
+diff -ruN a/Sources/FluidAudio/Shared/ProgressHandler.swift b/Sources/FluidAudio/Shared/ProgressHandler.swift
+--- a/Sources/FluidAudio/Shared/ProgressHandler.swift	1969-12-31 16:00:00
++++ b/Sources/FluidAudio/Shared/ProgressHandler.swift	2026-12-07 09:20:04
+@@ -0,0 +1,2 @@
++// Eavesdropper: stands in for upstream's download-progress callback type (the download code is removed).
++public typealias ProgressHandler = @Sendable (Double) -> Void

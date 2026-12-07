@@ -1,0 +1,103 @@
+import fcntl
+import hashlib
+import shutil
+import subprocess
+import tarfile
+import tomllib
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parent.parent
+CACHE = Path.home() / "Library/Caches/Eavesdropper"
+FLUIDAUDIO = ROOT / ".build/fluidaudio"
+
+
+class InputError(Exception):
+    pass
+
+
+def tool(name: str) -> dict[str, Any]:
+    return tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"][name]
+
+
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def download(url: str, pinned: str) -> Path:
+    CACHE.mkdir(parents=True, exist_ok=True)
+    with (CACHE / f"{pinned}.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return download_locked(url, pinned)
+
+
+def download_locked(url: str, pinned: str) -> Path:
+    path = CACHE / pinned
+    if path.is_file():
+        if sha256(path) == pinned:
+            return path
+        path.unlink()
+    partial = CACHE / f"{pinned}.part"
+    curl = subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(partial), url], capture_output=True, text=True)
+    if curl.returncode != 0:
+        partial.unlink(missing_ok=True)
+        raise InputError(f"{url}: {curl.stderr.strip()}")
+    if (got := sha256(partial)) != pinned:
+        partial.unlink()
+        raise InputError(f"{url}: sha256 {got}, pinned {pinned}")
+    return partial.rename(path)
+
+
+def fetch(spec: dict[str, Any]) -> dict[str, Path]:
+    url: str = spec["url"]
+    files: dict[str, str] = spec["files"]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        paths = pool.map(download, [url + name for name in files], files.values())
+        return dict(zip(files, paths, strict=True))
+
+
+def models(dest: Path) -> None:
+    for name, path in fetch(tool("eavesdropper")["models"]).items():
+        (dest / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(path, dest / name)
+
+
+def kokoro() -> dict[str, Path]:
+    return fetch(tool("e2e")["kokoro"])
+
+
+def fluidaudio() -> Path:
+    FLUIDAUDIO.parent.mkdir(parents=True, exist_ok=True)
+    with (FLUIDAUDIO.parent / "fluidaudio.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return unpack_fluidaudio()
+
+
+def unpack_fluidaudio() -> Path:
+    spec = tool("eavesdropper")["fluidaudio"]
+    patch = ROOT / spec["patch"]
+    key = hashlib.sha256(repr(sorted(spec.items())).encode() + patch.read_bytes()).hexdigest()
+    stamp = FLUIDAUDIO / ".stamp"
+    if stamp.is_file() and stamp.read_text() == key:
+        return FLUIDAUDIO / "Sources"
+    shutil.rmtree(FLUIDAUDIO, ignore_errors=True)
+    keep, drop, move = tuple(spec["keep"]), tuple(spec["drop"]), dict(spec["move"])
+    with tarfile.open(download(spec["url"], spec["sha256"])) as archive:
+        for member in archive.getmembers():
+            name = member.name.split("/", 1)[-1]
+            dest = move.get(name) or (name if name.startswith(keep) and not name.startswith(drop) else None)
+            source = archive.extractfile(member) if member.isfile() and dest else None
+            if source is not None and dest is not None:
+                (FLUIDAUDIO / dest).parent.mkdir(parents=True, exist_ok=True)
+                (FLUIDAUDIO / dest).write_bytes(source.read())
+    if patch.stat().st_size:
+        result = subprocess.run(["patch", "-p1", "-s", "-d", str(FLUIDAUDIO), "-i", str(patch)], capture_output=True)
+        if result.returncode != 0:
+            raise InputError(f"{patch.name} does not apply: {result.stdout.decode()}{result.stderr.decode()}")
+    stamp.write_text(key)
+    return FLUIDAUDIO / "Sources"

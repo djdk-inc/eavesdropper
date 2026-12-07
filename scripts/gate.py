@@ -3,12 +3,14 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from scripts.inputs import ROOT, tool
+
 LOG_DIR = ROOT / "work" / "gate"
 DOCS = re.compile(r"(\.md$|^LICENSE$|^assets/|^evals/.*\.jsonl$)")
 SCRIPTS_ONLY = re.compile(r"^tests/(e2e|support|fixtures)/")
@@ -40,7 +42,21 @@ class Result:
 SYNC = Step("sync", ("uv", "sync", "--locked", "--quiet"))
 LINT = Step("lint", ("sh", "-c", "uv run --frozen ruff check . && uv run --frozen ruff format --check ."))
 PYRIGHT = Step("pyright", (*UV, "pyright"))
-AST_GREP = Step("ast-grep", (*UV, "ast-grep", "scan"))
+
+
+def comment_rules() -> str:
+    spec = tool("gate")
+    rules = [
+        f"id: no-comments-{language}\nlanguage: {language}\nseverity: error\n"
+        f"message: \"No comments in code: remove it, or mark it 'exception: <reason>'.\"\n"
+        f"rule:\n  all:\n    - any: [{', '.join(f'{{kind: {kind}}}' for kind in kinds)}]\n"
+        f"    - not: {{regex: '{spec['allowed']}'}}\n"
+        for language, kinds in spec["comments"].items()
+    ]
+    return "---\n".join(rules)
+
+
+AST_GREP = Step("ast-grep", (*UV, "ast-grep", "scan", "--inline-rules", comment_rules()))
 CONFORMANCE = Step("conformance", (*UV, "pytest"))
 TYPESCRIPT = Step(
     "typescript", ("bun", "build", "tests/support/whatsapp_guest.ts", "--target=node", "--outdir=work/typescript")
@@ -127,8 +143,7 @@ def execute(step: Step) -> Result:
 
 
 def budget_seconds() -> float:
-    data = tomllib.loads((ROOT / "budgets.toml").read_text(encoding="utf-8"))
-    return float(data["gate"]["full_seconds"])
+    return float(tool("gate")["full_seconds"])
 
 
 def run_steps(plan: Plan) -> list[Result]:
@@ -152,7 +167,7 @@ def run_gate(plan: Plan) -> bool:
         sys.stdout.write(f"--- {result.step.name} ({result.log.relative_to(ROOT)})\n{tail}\n")
     over = plan.selection == "full" and wall > budget_seconds()
     if over:
-        sys.stdout.write(f"FAIL  budget gate.full_seconds: {wall:.1f}s > {budget_seconds():.0f}s (budgets.toml)\n")
+        sys.stdout.write(f"FAIL  budget gate.full_seconds: {wall:.1f}s > {budget_seconds():.0f}s (pyproject.toml)\n")
     green = not failed and not over
     named = f" (failed: {', '.join(result.step.name for result in failed)})" if failed else ""
     passed = len(results) - len(failed)

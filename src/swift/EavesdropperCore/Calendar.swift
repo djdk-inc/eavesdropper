@@ -14,6 +14,7 @@ public struct CalendarEvent: Codable, Equatable, Sendable {
     public var status: String?
     public var isRecurring = false
     public var recurrenceID: Date?
+    public var timeZone: String?
 
     public init() {}
 
@@ -72,18 +73,22 @@ private func unescapeText(_ s: String) -> String {
     return out
 }
 
+private func zone(_ line: ContentLine) -> TimeZone {
+    if line.value.hasSuffix("Z") { return TimeZone(identifier: "UTC")! }
+    return line.params["TZID"].flatMap(TimeZone.init(identifier:)) ?? .current
+}
+
 private func parseDate(_ line: ContentLine) -> (date: Date, allDay: Bool)? {
     let value = line.value
     let parts = value.split(separator: "T")
     let day = parts[0]
     guard day.count == 8, let y = Int(day.prefix(4)), let m = Int(day.dropFirst(4).prefix(2)), let d = Int(day.suffix(2)) else { return nil }
     var c = DateComponents(year: y, month: m, day: d)
-    var tz = TimeZone.current
     let allDay = parts.count == 1
+    let tz = allDay ? TimeZone.current : zone(line)
     if !allDay {
         var time = parts[1]
-        if time.hasSuffix("Z") { time = time.dropLast(); tz = TimeZone(identifier: "UTC")! }
-        else if let id = line.params["TZID"], let zone = TimeZone(identifier: id) { tz = zone }
+        if time.hasSuffix("Z") { time = time.dropLast() }
         guard time.count == 6, let h = Int(time.prefix(2)), let mi = Int(time.dropFirst(2).prefix(2)), let s = Int(time.suffix(2)) else { return nil }
         c.hour = h; c.minute = mi; c.second = s
     }
@@ -133,12 +138,25 @@ public func parseICS(_ text: String) -> [CalendarEvent] {
         case "RRULE": event!.isRecurring = true
         case "RECURRENCE-ID": event!.recurrenceID = parseDate(line)?.date
         case "DTSTART":
-            if let (date, allDay) = parseDate(line) { event!.start = date; event!.isAllDay = allDay }
+            if let (date, allDay) = parseDate(line) { event!.start = date; event!.isAllDay = allDay; event!.timeZone = zone(line).identifier }
         case "DTEND": event!.end = parseDate(line)?.date
         default: break
         }
     }
     return events
+}
+
+extension CalendarEvent {
+    public func occurrence(near now: Date) -> CalendarEvent {
+        guard isRecurring, let start else { return self }
+        var calendar = Foundation.Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone.flatMap(TimeZone.init(identifier:)) ?? .current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: now)).day ?? 0
+        var copy = self
+        copy.start = calendar.date(byAdding: .day, value: days, to: start)
+        copy.end = end.flatMap { calendar.date(byAdding: .day, value: days, to: $0) }
+        return copy
+    }
 }
 
 public func findEvent(in events: [CalendarEvent], app: CallApp, meetingKey: String?, at now: Date) -> CalendarEvent? {
@@ -150,7 +168,7 @@ public func findEvent(in events: [CalendarEvent], app: CallApp, meetingKey: Stri
         if let happening = linked.filter({ $0.overlaps(now, slack: 30 * 60) }).min(by: { distance($0) < distance($1) }) {
             return happening
         }
-        if let series = linked.first(where: \.isRecurring) { return series }
+        if let series = linked.first(where: \.isRecurring) { return series.occurrence(near: now) }
         if let nearest = linked.min(by: { distance($0) < distance($1) }) { return nearest }
     }
 

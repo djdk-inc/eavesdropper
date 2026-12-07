@@ -70,11 +70,29 @@ func recoverUnfinished(except current: String?) async {
     }
 }
 
+func meetingID(_ app: CallApp, at date: Date) -> String {
+    "\(date.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))) \(app.rawValue)"
+}
+
+func findMeeting(_ wanted: String) -> Meeting? {
+    store.all().first { wanted == "newest" || $0.id.hasPrefix(wanted) }
+}
+
+func runAsync(_ body: @escaping @MainActor () async -> Int32) -> Never {
+    Task { @MainActor in exit(await body()) }
+    RunLoop.main.run()
+    exit(0)
+}
+
 let args = CommandLine.arguments
 claimOwnPermissions(args)
 
-if let i = args.firstIndex(of: "--mic-helper"), i + 2 < args.count, let origin = UInt64(args[i + 2]) {
-    let mic = try MicRecorder(folder: URL(fileURLWithPath: args[i + 1]), origin: origin, voiceProcessing: true)
+func argument(_ flag: String, _ offset: Int = 1) -> String? {
+    args.firstIndex(of: flag).flatMap { $0 + offset < args.count ? args[$0 + offset] : nil }
+}
+
+if let folder = argument("--mic-helper"), let origin = argument("--mic-helper", 2).flatMap(UInt64.init) {
+    let mic = try MicRecorder(folder: URL(fileURLWithPath: folder), origin: origin, voiceProcessing: true)
     print("ready")
     fflush(stdout)
     signal(SIGTERM, SIG_IGN)
@@ -88,15 +106,14 @@ if let i = args.firstIndex(of: "--mic-helper"), i + 2 < args.count, let origin =
 }
 
 if args.contains("--recover") {
-    Task {
+    runAsync {
         let before = unfinishedMeetings(store.all(), except: nil).map(\.id)
         await recoverUnfinished(except: nil)
         for meeting in store.all() where before.contains(meeting.id) {
             print("\(meeting.id): \(meeting.status.rawValue), \(meeting.transcript.count) lines\(meeting.error.map { " (\($0))" } ?? "")")
         }
-        exit(0)
+        return 0
     }
-    RunLoop.main.run()
 }
 
 if args.contains("--probe") {
@@ -113,7 +130,7 @@ if args.contains("--probe") {
         print("lane   \(app.rawValue) record=\(settings.record) video=\(settings.video)")
     }
     let call = detectCall(processes: audioProcesses(), tabURLs: openTabURLs) { lane($0).record }
-    if let call { print("film   \(lane(call.app).video ? capturedApps(for: call, processes: audioProcesses()).joined(separator: ", ") : "off")") }
+    if let call { print("film   \(filmedApps(for: call)?.joined(separator: ", ") ?? "off")") }
     print("call   \(call.map { "\($0.app.rawValue) (\($0.processObjectIDs.count) audio processes)" } ?? "none")")
     exit(0)
 }
@@ -124,7 +141,7 @@ if args.contains("--version") {
 }
 
 if args.contains("--network-selftest") {
-    Task {
+    runAsync {
         var reachable = false
         for target in ["https://example.com", "https://1.1.1.1"] {
             do {
@@ -135,89 +152,60 @@ if args.contains("--network-selftest") {
                 print("blocked   \(target): \(error.localizedDescription)")
             }
         }
-        exit(reachable ? 1 : 0)
+        return reachable ? 1 : 0
     }
-    RunLoop.main.run()
 }
 
-if let i = args.firstIndex(of: "--transcribe"), i + 1 < args.count {
-    Task {
+if let path = argument("--transcribe") {
+    runAsync {
         do {
-            var file = URL(fileURLWithPath: args[i + 1])
-            if args[i + 1] == "-" {
+            var file = URL(fileURLWithPath: path)
+            if path == "-" {
                 file = FileManager.default.temporaryDirectory.appendingPathComponent("stdin-\(UUID().uuidString).m4a")
                 try FileHandle.standardInput.readDataToEndOfFile().write(to: file)
             }
             guard FileManager.default.fileExists(atPath: file.path) else {
                 print("file not found: \(file.path)")
-                exit(1)
+                return 1
             }
             let lines = args.contains("--speakers") ? try await transcribeCall(file) : try await transcribe(file, speaker: "Speaker")
             print(transcriptText(lines))
-            exit(0)
+            return 0
         } catch {
             print("transcription failed: \(error)")
-            exit(1)
+            return 1
         }
     }
-    RunLoop.main.run()
 }
 
 if args.contains("--summarize") {
-    Task {
+    runAsync {
         do {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let meeting = try decoder.decode(Meeting.self, from: FileHandle.standardInput.readDataToEndOfFile())
-            let started = Date()
-            let summary = try await summarize(meeting)
-            print(summary.text)
-            log(String(format: "summarized %d lines in %.1f s", meeting.transcript.count, Date().timeIntervalSince(started)))
-            exit(0)
+            print(try await summarize(meeting).text)
+            return 0
         } catch {
             print("summary failed: \(error)")
-            exit(1)
+            return 1
         }
-    }
-    RunLoop.main.run()
-}
-
-if let i = args.firstIndex(of: "--render") {
-    MainActor.assumeIsolated {
-        let list = MeetingList(store: store)
-        let wanted = i + 1 < args.count ? args[i + 1] : nil
-        guard let meeting = list.meetings.first(where: { wanted == nil || $0.id.hasPrefix(wanted!) }) else {
-            FileHandle.standardError.write(Data("no meeting\n".utf8))
-            exit(1)
-        }
-        let view = MeetingDetail(meeting: meeting, list: list).page
-            .frame(width: 900)
-            .background(Color(nsColor: .windowBackgroundColor))
-            .environment(\.colorScheme, .dark)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2
-        guard let cg = renderer.cgImage, let png = NSBitmapImageRep(cgImage: cg).representation(using: .png, properties: [:]) else {
-            FileHandle.standardError.write(Data("render failed\n".utf8))
-            exit(1)
-        }
-        FileHandle.standardOutput.write(png)
-        exit(0)
     }
 }
 
 let startListeningNotification = Notification.Name("com.djdk.eavesdropper.start-listening")
 let stopListeningNotification = Notification.Name("com.djdk.eavesdropper.stop-listening")
 
-if let i = args.firstIndex(of: "--control"), i + 1 < args.count {
+if let command = argument("--control") {
     let names = ["start": startListeningNotification, "stop": stopListeningNotification]
-    guard let name = names[args[i + 1]] else { print("usage: --control start|stop"); exit(2) }
+    guard let name = names[command] else { print("usage: --control start|stop"); exit(2) }
     DistributedNotificationCenter.default().postNotificationName(name, object: nil, userInfo: nil, deliverImmediately: true)
     exit(0)
 }
 
-if let i = args.firstIndex(of: "--listen-for"), i + 1 < args.count, let seconds = Double(args[i + 1]) {
+if let seconds = argument("--listen-for").flatMap(Double.init) {
     let now = Date()
-    let id = "\(now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))) \(CallApp.manual.rawValue)"
+    let id = meetingID(.manual, at: now)
     var meeting = Meeting(id: id, app: .manual, startedAt: now, meetingURL: nil)
     try store.save(meeting)
     let recorder = try CallRecorder(call: Call(app: .manual, processObjectIDs: []), folder: store.folder(for: id),
@@ -239,94 +227,37 @@ if let i = args.firstIndex(of: "--listen-for"), i + 1 < args.count, let seconds 
     RunLoop.main.run()
 }
 
-if let i = args.firstIndex(of: "--record"), i + 3 < args.count, let pid = Int32(args[i + 1]), let seconds = Double(args[i + 2]) {
-    let ids = audioProcesses().filter { $0.pid == pid }.map(\.objectID)
-    guard !ids.isEmpty else { print("pid \(pid) has no audio"); exit(1) }
-    let call = Call(app: .zoom, processObjectIDs: ids)
-    let owner = audioProcesses().first { $0.pid == pid }.map { [$0.bundleID] } ?? []
-    let recorder = try CallRecorder(call: call, folder: URL(fileURLWithPath: args[i + 3]), video: args.contains("--video") ? owner : nil,
-                                    voiceProcessing: args.contains("--vp"))
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-        recorder.stop()
-        Task {
-            await recorder.videoWritten?.value
-            print("recorded to \(recorder.folder.path)")
-            for side in ["mic", "call"] {
-                let file = recordingFile(recorder.folder, side)
-                let length = (try? AVAudioFile(forReading: file)).map { Double($0.length) / $0.fileFormat.sampleRate } ?? 0
-                print("\(side)   \(String(format: "%.1f", length)) s, \(loudness(file).map { String(format: "%.0f dB", $0) } ?? "?")")
-            }
-            exit(0)
-        }
-    }
-    RunLoop.main.run()
-}
-
-if let i = args.firstIndex(of: "--finish"), i + 1 < args.count {
-    Task {
-        let wanted = args[i + 1]
-        guard let meeting = store.all().first(where: { wanted == "newest" || $0.id.hasPrefix(wanted) }) else { print("no meeting \(wanted)"); exit(1) }
+if let wanted = argument("--finish") {
+    runAsync {
+        guard let meeting = findMeeting(wanted) else { print("no meeting \(wanted)"); return 1 }
         await finishMeeting(meeting.id)
         print("finished \(meeting.id)\(store.load(meeting.id)?.drivePath.map { " → \($0)" } ?? "")")
-        exit(0)
+        return 0
     }
-    RunLoop.main.run()
 }
 
-if let i = args.firstIndex(of: "--delete"), i + 1 < args.count {
-    guard let meeting = store.load(args[i + 1]) else { print("no meeting \(args[i + 1])"); exit(1) }
+if let wanted = argument("--delete") {
+    guard let meeting = store.load(wanted) else { print("no meeting \(wanted)"); exit(1) }
+    var failed = false
     for folder in [store.folder(for: meeting.id)] + (meeting.drivePath.map { [URL(fileURLWithPath: $0)] } ?? []) {
         do { try FileManager.default.trashItem(at: folder, resultingItemURL: nil); print("trashed \(folder.path)") } catch {
             print("could not trash \(folder.path): \(error.localizedDescription)")
+            failed = true
         }
     }
-    exit(0)
+    exit(failed ? 1 : 0)
 }
 
-if let i = args.firstIndex(of: "--lane"), i + 3 < args.count {
-    guard let app = CallApp.lanes.first(where: { $0.laneID == args[i + 1] }), let which = LaneSwitch(rawValue: args[i + 2]),
-          ["on", "off", "default"].contains(args[i + 3]) else {
+if let laneID = argument("--lane"), let switchName = argument("--lane", 2), let value = argument("--lane", 3) {
+    guard let app = CallApp.lanes.first(where: { $0.laneID == laneID }), let which = LaneSwitch(rawValue: switchName),
+          ["on", "off", "default"].contains(value) else {
         print("usage: --lane zoom|meet|whatsapp|manual record|video on|off|default"); exit(2)
     }
     let key = laneKey(app, which)
     let before = (UserDefaults.standard.object(forKey: key) as? Bool).map { $0 ? "on" : "off" } ?? "default"
-    switch args[i + 3] {
-    case "default": UserDefaults.standard.removeObject(forKey: key)
-    case let value: UserDefaults.standard.set(value == "on", forKey: key)
-    }
+    if value == "default" { UserDefaults.standard.removeObject(forKey: key) } else { UserDefaults.standard.set(value == "on", forKey: key) }
     UserDefaults.standard.synchronize()
-    print("\(key) was \(before), now \(args[i + 3])")
-    exit(0)
-}
-
-if let i = args.firstIndex(of: "--mic-probe"), i + 1 < args.count, let seconds = Int(args[i + 1]) {
-    let engine = AVAudioEngine()
-    if args.contains("--vp") { try engine.inputNode.setVoiceProcessingEnabled(true) }
-    let input = engine.inputNode
-    let format = input.outputFormat(forBus: 0)
-    let device = audioProperty(AudioObjectID(kAudioObjectSystemObject), kAudioHardwarePropertyDefaultInputDevice, default: AudioObjectID(kAudioObjectUnknown))
-    print("input  \(audioStringProperty(device, kAudioObjectPropertyName) ?? "?") \(format)")
-    let lock = NSLock()
-    let channels = Int(format.channelCount)
-    nonisolated(unsafe) var squares = [Double](repeating: 0, count: channels)
-    nonisolated(unsafe) var frames = 0
-    input.installTap(onBus: 0, bufferSize: 4096, format: format) { buffer, _ in
-        guard let data = buffer.floatChannelData else { return }
-        var sums = [Double](repeating: 0, count: channels)
-        for c in 0..<min(channels, Int(buffer.format.channelCount)) {
-            for f in 0..<Int(buffer.frameLength) { sums[c] += Double(data[c][f] * data[c][f]) }
-        }
-        lock.lock(); for c in 0..<channels { squares[c] += sums[c] }; frames += Int(buffer.frameLength); lock.unlock()
-    }
-    try engine.start()
-    for second in 1...seconds {
-        Thread.sleep(forTimeInterval: 1)
-        lock.lock()
-        let levels = squares.map { frames > 0 && $0 > 0 ? String(format: "%.0f", 20 * log10(($0 / Double(frames)).squareRoot())) : "-inf" }
-        let n = frames; squares = squares.map { _ in 0 }; frames = 0
-        lock.unlock()
-        print("mic    \(second)s \(n) frames, dB per channel: \(levels.joined(separator: " "))")
-    }
+    print("\(key) was \(before), now \(value)")
     exit(0)
 }
 
@@ -335,12 +266,11 @@ if args.contains("--meetings") {
     exit(0)
 }
 
-if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
-    Task {
-        let wanted = args[i + 1]
-        guard let meeting = store.all().first(where: { wanted == "newest" || $0.id.hasPrefix(wanted) }) else {
+if let wanted = argument("--inspect") {
+    runAsync {
+        guard let meeting = findMeeting(wanted) else {
             print("{}")
-            exit(1)
+            return 1
         }
         let folder = store.folder(for: meeting.id)
         var report: [String: Any] = ["id": meeting.id, "app": meeting.app.rawValue, "status": meeting.status.rawValue,
@@ -369,22 +299,25 @@ if let i = args.firstIndex(of: "--inspect"), i + 1 < args.count {
         }
         let json = (try? JSONSerialization.data(withJSONObject: report, options: [.sortedKeys])) ?? Data("{}".utf8)
         print(String(decoding: json, as: UTF8.self))
-        exit(0)
+        return 0
     }
-    RunLoop.main.run()
 }
 
 if let i = args.firstIndex(of: "--calendar") {
     let url = i + 1 < args.count ? URL(string: args[i + 1]) : nil
-    Task {
+    runAsync {
         let events = await calendarEvents()
         let app: CallApp = url.flatMap(EavesdropperCore.meeting(at:)) ?? (args.contains("--whatsapp") ? .whatsapp : .zoom)
         let event = findEvent(in: events, app: app, meetingKey: url.flatMap(meetingKey), at: Date())
         print("events \(events.count)")
         print("match  \(event.map { "\($0.title) | organizer=\($0.organizer ?? "-") | attendees=\($0.attendees.count)" } ?? "none (timestamp title)")")
-        exit(0)
+        return 0
     }
-    RunLoop.main.run()
+}
+
+if let unknown = args.dropFirst().first(where: { $0.hasPrefix("--") }) {
+    print("unknown or incomplete option \(unknown); the modes are listed in AGENTS.md")
+    exit(2)
 }
 
 @MainActor
@@ -458,7 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func poll() {
         guard !manual else { return render() }
-        switch debouncer.observe(detectCall(processes: audioProcesses(), tabURLs: openTabURLs) { lane($0).record }) {
+        let call = detectCall(processes: audioProcesses(), tabURLs: openTabURLs, prefer: debouncer.current?.app) { lane($0).record }
+        switch debouncer.observe(call) {
         case let .started(call)?: start(call)
         case .ended?: end()
         case nil: break
@@ -468,7 +402,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func start(_ call: Call) {
         let now = Date()
-        let id = "\(now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false).timeSeparator(.omitted))) \(call.app.rawValue)"
+        let id = meetingID(call.app, at: now)
         let new = Meeting(id: id, app: call.app, startedAt: now, meetingURL: meetingURL(for: call)?.absoluteString)
         meeting = new
         save(new)

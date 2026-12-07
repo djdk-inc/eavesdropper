@@ -1,150 +1,95 @@
-# Eavesdropper: product features
+# Product
 
-Every user-visible behavior of Eavesdropper. Update this file in the same change that changes a behavior.
+Every user-visible behavior. Change this file in the same change as the behavior.
 
 ## 1. Call detection
 
-Every second, Eavesdropper asks macOS which apps are using the mic or the speakers.
+Every second, Eavesdropper asks macOS which apps use the mic or speakers.
 
-- **Zoom app**: a call while Zoom uses audio (it only does so in a meeting).
-- **Meet or Zoom in a browser** (Chrome, Arc, Edge, Brave, Safari): a call while the browser uses audio and has a meeting tab open (`meet.google.com/abc-defg-hij`, `zoom.us/wc/<id>`). Idle browsers are never queried, and a browser that isn't running is never launched.
-- **WhatsApp app**: a call while WhatsApp uses the mic and the speakers at once. A voice note uses only one, so it isn't a call.
-- A call starts after ~4 s of hits and ends ~3 s after audio stops.
-- Firefox isn't supported (its tabs can't be read). WhatsApp Web can't make calls, so it isn't a route.
+- **Zoom app**: a call while Zoom uses audio.
+- **Meet or Zoom in Chrome, Arc, Edge, Brave or Safari**: a call while the browser uses audio and has a meeting tab (`meet.google.com/abc-defg-hij`, `zoom.us/wc/<id>`). Idle browsers are never queried; a browser that isn't running is never launched.
+- **WhatsApp app**: a call while it uses mic and speakers at once. A voice note uses one, so it isn't a call.
+- A call starts after ~4 s of hits and ends ~3 s after audio stops. Firefox and WhatsApp Web aren't supported.
 
 ## 2. Lanes
 
-Zoom, Google Meet, WhatsApp and Start Listening are separate lanes, each with two switches under menu bar spy → Lanes.
+Menu bar spy → Lanes: per lane, Record Calls and Record Video.
 
 | Lane | Record Calls | Record Video |
 |---|---|---|
-| Zoom | on | off |
-| Google Meet | on | off |
+| Zoom, Google Meet | on | off |
 | WhatsApp | on | on |
-| Start Listening | always (when asked) | off |
+| Start Listening | when asked | off |
 
-- Every lane that records also transcribes and summarizes.
-- Record Calls off ignores that lane's calls; switching it off mid-call ends the recording ~3 s later.
-- Only switches the user changed are stored (`lane.<app>.record`, `lane.<app>.video`); the rest follow the default.
+Every recorded lane is transcribed and summarized. Record Calls off ignores the lane; off mid-call ends the recording ~3 s later. Only switches the user changed are stored (`lane.<app>.record|video`).
 
 ## 3. Recording
 
-- Both sides are recorded: your mic as `mic.caf`, and the meeting app's sound (not music or notifications) as `call.caf`.
-- Both files stay on the wall clock: frames macOS skips are written as silence, so your lines and theirs line up.
-- Recordings are uncompressed CAF while recording, so a crash or forced quit loses nothing; they're compressed to `mic.m4a` / `call.m4a` after transcription.
-- During a WhatsApp call your side is recorded through Apple voice processing, in a helper copy of Eavesdropper, so it's echo-cancelled: sound the Mac plays itself isn't on your side.
-- A muted WhatsApp call can stop using the mic; muted for more than ~3 s, the recording ends and a new one starts on unmute.
-- An outgoing WhatsApp call is recorded from the moment it rings.
+- Your mic is `mic.caf`; the meeting app's sound (not music or notifications) is `call.caf`. Skipped frames are written as silence, so both stay on the wall clock.
+- Uncompressed while recording, so a crash loses nothing; compressed to `mic.m4a`, `call.m4a` after transcription.
+- WhatsApp: your side goes through Apple voice processing in a helper copy of Eavesdropper, so it's echo-cancelled. Outgoing calls record from the first ring. Muted over ~3 s, the recording ends and a new one starts on unmute.
 
 ## 4. Filming
 
-Calls in a lane with Record Video on are filmed with ScreenCaptureKit at 15 fps, up to 1920 px wide (HEVC).
+With Record Video on: ScreenCaptureKit, 15 fps, up to 1920 px wide, HEVC.
 
-- Only the call app's windows are filmed (the browser's, for Meet or Zoom in a browser), on the display showing most of them when the call starts. Start Listening films the whole screen except Eavesdropper.
-- The picture is written as `screen.mov` in 10 s fragments; a crash keeps all but the last fragment.
-- After the call, picture and both sides of the sound are merged into `video.mov` (one audio track per side), lined up with the transcript.
-- macOS shows its screen-recording indicator while filming, and periodically asks to confirm Eavesdropper may keep recording the screen.
+- Only the call app's windows (the browser's for web calls), on the display showing most of them at the start. Start Listening films the whole screen except Eavesdropper.
+- Written as `screen.mov` in 10 s fragments; a crash keeps all but the last. After the call, picture and both sides of sound merge into `video.mov`, one audio track per side.
+- macOS shows its screen-recording indicator and periodically asks to confirm.
 
 ## 5. Transcripts and speakers
 
-- Transcribed on-device after the call (Apple SpeechTranscriber).
-- Your mic is labeled `You`; the call is split by voice into `Speaker 1`, `Speaker 2`, … (on-device diarization). If diarization fails, the call's lines stay `Others`.
-- Labels are by voice, not name. Similar voices can merge: in live tests a male voice was always kept apart, but two or three female voices of the same accent were often one speaker.
-- Without headphones the mic also hears the others, so their words can appear under `You`.
-- **Copy Transcript** puts the transcript on the clipboard as `[mm:ss] Speaker: text` lines.
+- Transcribed on-device after the call (SpeechTranscriber). Your mic is `You`; the call is split by voice into `Speaker 1`, `Speaker 2`, … (on-device diarization), or stays `Others` if that fails.
+- Labels are by voice, not name. Similar voices can merge: same-accent female voices often did in live tests. Without headphones, others' words can land under `You`.
+- **Copy Transcript** copies `[mm:ss] Speaker: text` lines (`[h:mm:ss]` past an hour).
 
 ## 6. Titles from Google Calendar
 
-- A meeting is titled after its invite, matched by Meet code or Zoom meeting ID (recurring series included), else by an event happening now (never an all-day one).
-- A WhatsApp call takes an invite only when the invite mentions WhatsApp; otherwise "WhatsApp call – <time>".
-- The meeting copies the invite's time, organizer, attendees, location, description and link.
-- If the calendar can't be read, the title is the start time.
+- Titled after the invite matched by Meet code or Zoom ID (for a recurring invite, the occurrence on the call's day), else an event happening now (never all-day). The meeting copies its time, organizer, attendees, location, description and link.
+- WhatsApp takes an invite only if it mentions WhatsApp, else "WhatsApp call – <time>". If the calendar can't be read, the title is the start time.
 
 ## 7. Start Listening
 
-Menu bar spy → Start Listening (⌘L in the menu) records your mic and everything the Mac plays, from any app, until **Stop Listening**. Call detection pauses meanwhile. The recording is saved as "Manual recording – <time>" and finished like a call.
+Spy → Start Listening (⌘L) records your mic and everything the Mac plays until **Stop Listening**, pausing call detection. Titled after an invite happening now, else "Manual recording – <time>", and finished like a call.
 
 ## 8. Notes
 
-- Right after transcription, macOS's on-device model (Apple Foundation Models) writes notes: summary, decisions, action items with owners, open questions. About 7 s for a short meeting, about a minute for a long one.
-- Long transcripts are condensed in ~6,000-character parts first; empty sections are dropped.
-- **Summarize Again** redoes the notes. Needs Apple Intelligence on.
-- Notes come from a small model: good for gist and action items, and it can misattribute an owner.
+macOS's on-device model writes summary, decisions, action items with owners and open questions, in ~7 s for a short meeting, ~1 min for a long one. Long transcripts are condensed in ~6,000-character parts first. **Summarize Again** redoes them. Needs Apple Intelligence; a small model can misattribute an owner.
 
 ## 9. Finishing a meeting
 
-Every finished meeting, with nobody asking:
-
-1. Notes (section 8).
-2. `audio.m4a`: both sides mixed into one file.
-3. `notes.md`: the notes, then the whole transcript.
-4. A copy in Google Drive (when Drive for desktop is set up): `My Drive/Eavesdropper/<Zoom|Meet|WhatsApp|Start Listening>/<meeting>/` with notes.md, video.mov, audio.m4a, mic.m4a, call.m4a, meeting.json. It's written as `<meeting>.saving` and renamed when whole.
-
-- A call nobody spoke in (one that rang unanswered) goes to the Trash once transcribed and is never copied to Drive. Start Listening recordings and failed transcriptions are kept.
-- Each step that fails is logged and the rest still run.
+Automatically: notes; `audio.m4a` (both sides mixed); `notes.md` (notes, then transcript); and, with Drive for desktop, a copy at `My Drive/Eavesdropper/<lane>/<meeting>/` (notes.md, video.mov, audio.m4a, mic.m4a, call.m4a, meeting.json), written as `<meeting>.saving` and renamed when whole. A call nobody spoke in goes to the Trash and never to Drive. A failed step is logged and the rest run.
 
 ## 10. Never losing a call
 
-Quitting, updating or logging out mid-call saves the meeting; the next launch finishes any interrupted recording, transcription or video merge.
+Quitting, updating or logging out mid-call saves the meeting; the next launch finishes any interrupted recording, transcription or merge.
 
 ## 11. Transcripts window
 
-Menu bar spy → Show Transcripts; a dot by the spy's hat means a call is being recorded.
-
-- Meetings are grouped by lane, newest first.
-- A meeting with video has a video mark, **Play Video** and **Show Files** (opens its folder in Finder).
-- A meeting page shows its details, notes and speaker-labeled transcript.
+Spy → Show Transcripts (a dot on the spy means recording). Meetings grouped by lane, newest first. A page shows details, notes and the transcript; with video, also **Play Video** and **Show Files**.
 
 ## 12. Privacy and permissions
 
-- **The recorder never uses the network.** It runs in the App Sandbox with no network entitlement, so audio, video and transcripts can't leave the Mac (the Drive copy is written to Drive's local folder; the Drive app uploads it).
-- **Only calendar metadata uses the network**, through a separate helper (`Eavesdropper Calendar.app`, inside the app bundle). It reads the private iCal address from Secret Manager with your `gcloud` login, and hands the recorder invite metadata through a read-only file. It never receives meeting data.
-- Meetings live in the app's container: `~/Library/Containers/com.djdk.eavesdropper/Data/Recordings/Eavesdropper/<meeting>/`.
-- Permissions, all requested at launch and listed under Eavesdropper's own name:
-  - Microphone: your side of the call.
-  - System Audio Recording: the call's side.
-  - Automation (browsers): reading tab URLs to tell a Meet or Zoom tab from other browser audio.
-  - Screen Recording: filming, when any lane has Record Video on.
+- The recorder never uses the network: App Sandbox, no network entitlement. The Drive copy goes to Drive's local folder.
+- A separate helper (`Eavesdropper Calendar.app`, inside the bundle) reads the private iCal address from Secret Manager with your `gcloud` login and hands over invite metadata only.
+- Meetings live in `~/Library/Containers/com.djdk.eavesdropper/Data/Recordings/Eavesdropper/<meeting>/`.
+- Asked at launch, under Eavesdropper's own name: Microphone (your side), System Audio Recording (their side), Automation (reading browser tab URLs), Screen Recording (filming).
 
 ## 13. Known gaps
 
-- In a Meet or browser-Zoom call, sound from other tabs in that browser is recorded too (one audio process per browser), and every window of that browser on the filmed display is in the picture.
+- Web calls also record the browser's other tabs, and film every window of that browser on the display.
 - Meet's pre-join screen uses the mic, so recording starts there.
-- A WhatsApp call taken on the iPhone isn't recorded: iOS lets no app record another app's call audio. Answer on the Mac.
-- Moving the call window to another display mid-call leaves it out of the picture.
-
----
+- WhatsApp calls answered on the iPhone aren't recorded.
+- Moving the call window to another display mid-call drops it from the picture.
 
 ## Feature requests
 
-The owner publishes feature requests here and sticks an agent on them. `HISTORY.md` is where finished work explains itself.
-
-### Format
-
-```md
-### FR-NNN: <short title>
-
-- **Outcome:** <the user-visible result, in one sentence>
-- **Why:** <the problem it solves, with the evidence or report that raised it>
-- **Acceptance:**
-  - <checkable condition 1>
-- **Status:** proposed | in progress | done | dropped
-- **Source:** <pointer to the originating report or conversation>
-```
-
-### Agent pickup instructions
-
-1. Read this file, `AGENTS.md` and `HISTORY.md` first.
-2. Take the lowest-numbered `proposed` request, unless the owner names one; set it `in progress` in the change that starts the work.
-3. Build it end to end: a `DetectorChecks` check per acceptance line that can run offline, named `FR-N: <line>`; the live lines checked by an e2e test in `tests/e2e/` on the installed app; the numbered section above updated.
-4. On completion set it `done` and put the reasoning in `HISTORY.md`. A request you cannot finish stays `in progress` with one line saying what blocks it.
-
-### Queue
+Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-N: <line>` check per acceptance line (offline in DetectorChecks, live in `tests/e2e/`), then set it `done` with reasons in `HISTORY.md`.
 
 ### FR-1: Zoom, Meet and WhatsApp lanes, with video
 
-- **Outcome:** Eavesdropper records Zoom, Google Meet and WhatsApp calls automatically, each in its own lane with its own switches for recording the call and filming it, and keeps the call's sound and picture, not only its transcript.
-- **Why:** David has WhatsApp voice and video calls as well as Zoom and Meet, and wants their audio and video captured on the Mac with no button to press.
+- **Outcome:** Zoom, Meet and WhatsApp calls record automatically, each lane with its own record and film switches, keeping sound and picture.
+- **Why:** David has WhatsApp voice and video calls as well as Zoom and Meet, and wants them captured with no button to press.
 - **Acceptance:**
   - A WhatsApp call in the Mac app (mic and speakers in use at once) is detected and recorded like a Zoom or Meet call; a voice note, which uses only one of them, is not.
   - Each lane (Zoom, Google Meet, WhatsApp, Start Listening) has its own switches in the menu bar menu: Record Calls and Record Video. Turning a lane's Record Calls off stops its calls being recorded.
