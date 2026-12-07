@@ -132,7 +132,16 @@ public struct MeetingStore: Sendable {
     public func save(_ meeting: Meeting) throws {
         let dir = folder(for: meeting.id)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try Self.encoder.encode(meeting).write(to: dir.appendingPathComponent("meeting.json"), options: .atomic)
+        // Atomic by hand: a temp file beside meeting.json, then rename(2). `.atomic` in a sandboxed process stages
+        // the file in /var/folders/.../TemporaryItems, which a sandboxed shell (the pre-push gate) can't write.
+        let file = dir.appendingPathComponent("meeting.json")
+        let temp = dir.appendingPathComponent(".meeting.json.\(UUID().uuidString)")
+        try Self.encoder.encode(meeting).write(to: temp)
+        guard rename(temp.path, file.path) == 0 else {
+            let code = errno
+            try? FileManager.default.removeItem(at: temp)
+            throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+        }
     }
 
     /// One meeting as saved, or nil.

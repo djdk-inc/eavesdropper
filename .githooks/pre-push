@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# The gate (development directive 25): a push that reaches GitHub has passed it. `land` runs it too, with main's
+# ref on stdin, before it fast-forwards main, so it never refuses a push to main.
+set -euo pipefail
+exec "$(dirname "$0")/check" --stdin

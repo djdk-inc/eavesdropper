@@ -38,11 +38,21 @@ Two processes with one-way data flow:
 ## Development process
 
 - **Local first.** The build-and-debug loop runs on fixtures with no network and no cost. Core logic gets a check in `DetectorChecks` before it ships.
-- **Branches and worktrees.** Work happens on a branch in its own git worktree, never in the main checkout. Finished work goes to `main` through a squash-merged PR, merged as soon as it's verified (no need to ask).
+- **Branches and worktrees.** Work happens on a branch in its own git worktree, never in the main checkout. Finished work is pushed (the push runs the gate) and goes to `main` through `land` (see Gate), as soon as it's verified (no need to ask).
 - **No new dependencies.** `Package.swift` has no external packages, and nothing is fetched at build time or run time. Outside code is vendored with its license and a NOTICE of changes; models live in `Models/` with provenance.
 - **Crash safety.** Audio is recorded as uncompressed CAF, which stays readable after a hard kill; `.m4a` doesn't. It's compressed to `.m4a` after transcription. Video is written as a fragmented `screen.mov` (10 s fragments, readable after a hard kill) and merged with both audio sides into `video.mov` after transcription (`finishVideo`), which deletes `screen.mov` only once the merge reads back at full length. Picture and sound share one host-time origin, so they line up. SIGTERM, SIGINT and Quit save the meeting as `transcribing`, and launch recovers every `recording`/`transcribing` meeting (`recoverUnfinished`). Background work changes meetings only through `MeetingStore.update`, one field at a time, never by saving a stale copy.
 - **Don't rebuild over a running app.** Replacing the bundle under a running process invalidates its signature, and macOS then hands it silent audio. `./build.sh install` quits the app before replacing it.
 - **Stable signing.** Every build is signed with the local "DJDK Local Code Signing" certificate (`./build.sh` creates and trusts it on first run; override with `CODESIGN_IDENTITY`). macOS keys privacy grants on `identifier "com.djdk.eavesdropper" and certificate leaf`, so grants survive rebuilds. Never sign ad-hoc (`--sign -`) and never change the bundle identifiers: either resets every grant. `build-app.sh` falls back to ad-hoc with a warning only when the certificate is missing. Releases and `verify-reproducible.sh` sign ad-hoc on purpose (`CODESIGN_IDENTITY=-`): a certificate signature embeds its signing time, so only ad-hoc builds are byte-identical.
+
+## Gate
+
+There is no CI (development directive 25). The pre-push hook is the gate.
+
+- `git push` runs `.githooks/pre-push`, which runs `.githooks/check`, steps in parallel: secrets (gitleaks) ‖ script syntax ‖ `Eavesdropper.entitlements` contract ‖ `Package.swift` drift ‖ every target built (debug, swiftc/clang, every core) ‖ DetectorChecks once Core is built. It prints `selection: none|partial|full` (docs: nothing; DetectorChecks or a live-test script alone: that file; anything else: everything) and `ok`/`FAIL` per step.
+- Never skip it: `--no-verify`, `LEFTHOOK=0` and `core.hooksPath` overrides are denied in `.claude/settings.json`. A SessionStart hook sets `core.hooksPath=.githooks`.
+- `main` moves only through `land <branch...>`: it rebases each branch onto `origin/main`, runs this hook on the combined tree, and fast-forwards `main` only when green; a conflicting or red branch is ejected and the rest land. Direct and force pushes to `main` are denied.
+- A pushed, green branch is ready to land.
+- The gate builds with `swiftc`, not SwiftPM: SwiftPM can't build inside the Claude Code sandbox. A `Package.swift` change fails the gate until `.githooks/check` mirrors it. The hermetic release build, `verify.sh` and `verify-reproducible.sh` stay release checks (`./build.sh install`, `./release.sh`); the live tests need the installed app, mic and speakers.
 
 ## How to operate
 
@@ -50,6 +60,7 @@ Same three commands as every djdk-inc Mac app (Campfire, Zen):
 
 ```bash
 ./build.sh test             # logic checks (DetectorChecks)
+.githooks/check --all       # the gate (git push runs it): every target built and DetectorChecks, in parallel
 ./build.sh                  # hermetic release build → dist/Eavesdropper.app (network denied during the build)
 ./build.sh install          # test + build + verify.sh, quit the running app, replace /Applications/Eavesdropper.app, launch
 ```

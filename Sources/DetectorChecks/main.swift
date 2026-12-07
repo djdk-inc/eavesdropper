@@ -206,7 +206,9 @@ var cur = rec; cur.id = "d"
 expect(unfinishedMeetings([rec, tra, don, cur], except: "d").map(\.id) == ["a", "b"], "recover recording/transcribing meetings, not done or the current one")
 
 // Store round trip
-let dir = FileManager.default.temporaryDirectory.appendingPathComponent("eavesdropper-checks-\(UUID().uuidString)")
+// $TMPDIR first: a sandboxed process's temporaryDirectory is /var/folders/.../T, which the gate's sandbox denies.
+let tmp = ProcessInfo.processInfo.environment["TMPDIR"].map { URL(fileURLWithPath: $0) } ?? FileManager.default.temporaryDirectory
+let dir = tmp.appendingPathComponent("eavesdropper-checks-\(UUID().uuidString)")
 let s2 = MeetingStore(root: dir)
 m.transcript = merged
 m.summary = Summary(text: "## Summary\nShip Wednesday.", createdAt: at("2026-11-25T19:00:00Z"))

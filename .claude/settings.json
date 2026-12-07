@@ -1,0 +1,27 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(*--no-verify*)",
+      "Bash(*LEFTHOOK=0*)",
+      "Bash(*core.hooksPath*)",
+      "Bash(*core.hookspath*)",
+      "Bash(git push origin main*)",
+      "Bash(git push origin HEAD:main*)",
+      "Bash(git push --force*)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "cd \"$CLAUDE_PROJECT_DIR\" && { [ \"$(git config core.hooksPath)\" = .githooks ] || git config core.hooksPath .githooks; }",
+            "timeout": 10,
+            "statusMessage": "Installing the pre-push gate"
+          }
+        ]
+      }
+    ]
+  }
+}
