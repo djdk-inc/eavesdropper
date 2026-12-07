@@ -10,6 +10,7 @@ from typing import Any, Literal
 from scripts.inputs import FLUIDAUDIO, ROOT, fluidaudio, tool
 
 VENDOR = (FLUIDAUDIO / "Sources").relative_to(ROOT)
+NOISE = "couldn't create cache file"
 Config = Literal["debug", "release"]
 Kind = Literal["c", "c++", "library", "executable"]
 
@@ -162,7 +163,8 @@ def toolchain() -> str:
     env = {**os.environ, "xcrun_nocache": "1"}
     probes = (["swiftc", "--version"], ["clang", "--version"], ["xcrun", "--show-sdk-path"])
     shown = [subprocess.run(probe, capture_output=True, text=True, check=False, env=env) for probe in probes]
-    return "".join(result.stdout + result.stderr for result in shown) + os.environ.get("DEVELOPER_DIR", "")
+    text = "".join(result.stdout + result.stderr for result in shown).splitlines()
+    return "\n".join(line for line in text if NOISE not in line) + os.environ.get("DEVELOPER_DIR", "")
 
 
 def fingerprint(module: Module, args: list[str], extra: dict[str, str], deps: list[str]) -> str:
@@ -180,8 +182,7 @@ def compile_module(module: Module, config: Config, out: Path, extra: dict[str, s
         return key
     stamp.unlink(missing_ok=True)
     result = subprocess.run(args, cwd=ROOT, env=environment(out, extra), capture_output=True, text=True, check=False)
-    noise = "couldn't create cache file"
-    log = "\n".join(line for line in (result.stdout + result.stderr).splitlines() if noise not in line)
+    log = "\n".join(line for line in (result.stdout + result.stderr).splitlines() if NOISE not in line)
     if result.returncode != 0:
         raise BuildError(f"{module.name}:\n{log}")
     stamp.write_text(key)

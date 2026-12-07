@@ -2,6 +2,7 @@ import re
 import subprocess
 import sys
 import tomllib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -146,7 +147,7 @@ def test_a_download_with_the_wrong_hash_is_rejected_and_not_cached(tmp_path: Pat
     (tmp_path / "file").write_bytes(b"tampered")
     with pytest.raises(inputs.InputError, match="sha256"):
         inputs.download((tmp_path / "file").as_uri(), "0" * 64)
-    assert list((tmp_path / "cache").iterdir()) == []
+    assert [path.name for path in (tmp_path / "cache").iterdir() if not path.name.endswith(".lock")] == []
 
 
 def test_a_download_is_cached_by_its_hash(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
@@ -204,3 +205,22 @@ def test_the_fingerprint_covers_the_toolchain(monkeypatch: MonkeyPatch) -> None:
     before = swift.fingerprint(module, ["swiftc"], {}, [])
     monkeypatch.setattr(swift, "toolchain", lambda: "another Swift")
     assert swift.fingerprint(module, ["swiftc"], {}, []) != before
+
+
+def test_concurrent_builds_repairing_one_cache_entry_both_get_the_pinned_file(
+    tmp_path: Path, monkeypatch: MonkeyPatch
+) -> None:
+    monkeypatch.setattr(inputs, "CACHE", tmp_path / "cache")
+    source = tmp_path / "file"
+    source.write_bytes(b"model" * 100_000)
+    pin = inputs.sha256(source)
+    inputs.download(source.as_uri(), pin).write_bytes(b"swapped")
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        paths = list(pool.map(inputs.download, [source.as_uri()] * 8, [pin] * 8))
+    assert all(path.read_bytes() == source.read_bytes() for path in paths)
+
+
+def test_the_toolchain_identity_is_stable_between_runs() -> None:
+    probe = [sys.executable, "-c", "from scripts import swift; print(swift.toolchain())"]
+    runs = [subprocess.run(probe, cwd=ROOT, capture_output=True, text=True, check=True).stdout for _ in range(2)]
+    assert runs[0] == runs[1] and "Swift version" in runs[0]
