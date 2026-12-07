@@ -85,3 +85,9 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 
 - macOS keys privacy grants on identifier and certificate, so installs are signed with the local "DJDK Local Code Signing" certificate; ad-hoc signing reset grants every build.
 - A certificate signature embeds its time, so releases are ad-hoc signed and built twice; the two apps must be byte-identical.
+
+## HISTORY.md merges by union (2026-12-07)
+
+`.gitattributes`
+
+- Every change appends a section here, so whenever one in-flight branch landed, the next conflicted in this file and `land` ejected it; force push is denied, so the fix was a rebase under a new branch name. `HISTORY.md merge=union` keeps both sides' lines (development directive 25); two sections appended at once may lose the blank line between them.
