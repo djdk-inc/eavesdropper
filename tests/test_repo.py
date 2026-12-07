@@ -194,3 +194,13 @@ def test_the_documented_app_modes_are_exactly_the_ones_the_binary_handles() -> N
         line for line in (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines() if "binary's modes" in line
     )
     assert set(re.findall(r"--[a-z-]+", line)) == handled
+
+
+def test_the_fingerprint_covers_the_toolchain(monkeypatch: MonkeyPatch) -> None:
+    folder = ROOT / "work/test-fingerprint"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "a.swift").write_text("let a = 1\n")
+    module = swift.Module("Probe", "library", folder.relative_to(ROOT))
+    before = swift.fingerprint(module, ["swiftc"], {}, [])
+    monkeypatch.setattr(swift, "toolchain", lambda: "another Swift")
+    assert swift.fingerprint(module, ["swiftc"], {}, []) != before

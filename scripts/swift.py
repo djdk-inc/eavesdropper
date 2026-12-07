@@ -1,3 +1,4 @@
+import functools
 import hashlib
 import os
 import subprocess
@@ -156,8 +157,16 @@ def product(module: Module, out: Path) -> Path:
     return out / (f"lib{module.name}.a" if module.kind == "library" else module.name)
 
 
+@functools.cache
+def toolchain() -> str:
+    env = {**os.environ, "xcrun_nocache": "1"}
+    probes = (["swiftc", "--version"], ["clang", "--version"], ["xcrun", "--show-sdk-path"])
+    shown = [subprocess.run(probe, capture_output=True, text=True, check=False, env=env) for probe in probes]
+    return "".join(result.stdout + result.stderr for result in shown) + os.environ.get("DEVELOPER_DIR", "")
+
+
 def fingerprint(module: Module, args: list[str], extra: dict[str, str], deps: list[str]) -> str:
-    digest = hashlib.sha256(repr((args, sorted(extra.items()), deps)).encode())
+    digest = hashlib.sha256(repr((toolchain(), args, sorted(extra.items()), deps)).encode())
     for path in sorted(p for p in (ROOT / module.path).rglob("*") if p.is_file()):
         digest.update(str(path.relative_to(ROOT)).encode() + path.read_bytes())
     return digest.hexdigest()

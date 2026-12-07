@@ -99,7 +99,11 @@ public func meeting(at url: URL) -> CallApp? {
     return nil
 }
 
-public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL], recording: (CallApp) -> Bool = { _ in true }) -> Call? {
+public func detectCall(processes: [AudioProcess], tabURLs: (Browser) -> [URL], prefer: CallApp? = nil,
+                       recording: (CallApp) -> Bool = { _ in true }) -> Call? {
+    if let prefer, let kept = detectCall(processes: processes, tabURLs: tabURLs, recording: { $0 == prefer && recording($0) }) {
+        return kept
+    }
     let active = processes.filter(\.isActive)
 
     let zoom = active.filter { $0.bundleID.hasPrefix(zoomBundlePrefix) }

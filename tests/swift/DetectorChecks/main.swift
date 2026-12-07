@@ -123,6 +123,8 @@ expect(findEvent(in: events, app: .meet, meetingKey: "abc-defg-hij", at: at("202
 expect(findEvent(in: events, app: .zoom, meetingKey: "81234567890", at: at("2026-11-25T17:02:00Z"))?.title == "Weekly sync", "recurring Zoom matched by ID")
 let weekly = findEvent(in: events, app: .zoom, meetingKey: "81234567890", at: at("2026-11-25T17:02:00Z"))
 expect(weekly?.start == at("2026-11-25T17:00:00Z") && weekly?.end == at("2026-11-25T17:30:00Z"), "recurring invite copies today's occurrence time, not the series' first date")
+let summer = findEvent(in: events, app: .zoom, meetingKey: "81234567890", at: at("2026-07-06T17:02:00Z"))
+expect(summer?.start == at("2026-07-06T17:00:00Z"), "a UTC recurring invite keeps its UTC time across daylight saving")
 expect(findEvent(in: events, app: .zoom, meetingKey: nil, at: at("2026-11-25T18:30:00Z"))?.title == "Design review, Q4", "no key: event with a link happening now wins")
 expect(findEvent(in: events, app: .zoom, meetingKey: nil, at: at("2026-11-25T18:45:00Z")).map(\.title) != "Out of office", "all-day never matched")
 expect(findEvent(in: events, app: .meet, meetingKey: "zzz-zzzz-zzz", at: at("2026-11-25T23:00:00Z")) == nil, "nothing matches → nil")
@@ -219,6 +221,8 @@ expect(silenceToInsert(written: 0, elapsed: 0.5, sampleRate: 48_000) == 24_000, 
 
 let waCall = detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true, output: true), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")], tabURLs: noTabs)
 expect(waCall == Call(app: .whatsapp, processObjectIDs: [8, 9]), "FR-1: WhatsApp call (mic and speakers)")
+let waAndMeet = [proc(8, "net.whatsapp.WhatsApp", input: true, output: true), proc(2, "com.google.Chrome.helper", output: true)]
+expect(detectCall(processes: waAndMeet, tabURLs: { _ in [meetTab] }, prefer: .whatsapp)?.app == .whatsapp, "an ongoing WhatsApp call keeps recording when a Meet tab also plays audio")
 expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note being recorded is not a call")
 expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", output: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note playing is not a call")
 expect(detectCall(processes: [proc(8, "desktop.WhatsApp", input: true, output: true)], tabURLs: noTabs)?.app == .whatsapp, "FR-1: older WhatsApp desktop app")

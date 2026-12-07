@@ -1,3 +1,4 @@
+import fcntl
 import hashlib
 import os
 import shutil
@@ -35,7 +36,7 @@ def download(url: str, pinned: str) -> Path:
     if path.is_file():
         if sha256(path) == pinned:
             return path
-        path.unlink()
+        path.unlink(missing_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     partial = CACHE / f"{pinned}.{os.getpid()}.{threading.get_ident()}.part"
     curl = subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(partial), url], capture_output=True, text=True)
@@ -67,6 +68,13 @@ def kokoro() -> dict[str, Path]:
 
 
 def fluidaudio() -> Path:
+    FLUIDAUDIO.parent.mkdir(parents=True, exist_ok=True)
+    with (FLUIDAUDIO.parent / "fluidaudio.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return unpack_fluidaudio()
+
+
+def unpack_fluidaudio() -> Path:
     spec = tool("eavesdropper")["fluidaudio"]
     patch = ROOT / spec["patch"]
     key = hashlib.sha256(repr(sorted(spec.items())).encode() + patch.read_bytes()).hexdigest()

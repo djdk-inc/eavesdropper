@@ -391,7 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func poll() {
         guard !manual else { return render() }
-        switch debouncer.observe(detectCall(processes: audioProcesses(), tabURLs: openTabURLs) { lane($0).record }) {
+        let call = detectCall(processes: audioProcesses(), tabURLs: openTabURLs, prefer: debouncer.current?.app) { lane($0).record }
+        switch debouncer.observe(call) {
         case let .started(call)?: start(call)
         case .ended?: end()
         case nil: break
