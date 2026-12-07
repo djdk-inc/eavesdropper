@@ -42,7 +42,8 @@ The recorder (`src/swift/Eavesdropper`) is sandboxed with no network entitlement
 
 - Signing needs keychain trust settings the Claude sandbox hides: run `build`, `install` and `release` outside it.
 - First builds need `huggingface.co` and `codeload.github.com`; later builds run from the cache.
-- `git push` runs the gate (`.githooks/pre-push`). It never gets skipped; `main` moves only through `land`. Documents run nothing; `tests/e2e|support|fixtures` skip Swift; anything else runs everything, within `[tool.gate] full_seconds`.
+- `git push` runs the gate (`.githooks/pre-push`). It never gets skipped; `main` moves only through `land`. Documents run nothing; `tests/e2e|support|fixtures` skip Swift; anything else runs everything, within `[tool.gate] full_seconds` (15 s), or `cold_seconds` while this worktree's clang module cache is empty.
+- Debug builds keep every module's outputs in `.build/debug/store`, keyed by fingerprint, so a revert or branch switch restores instead of recompiling. Caches stay in the worktree; none are shared.
 
 Live tests play sound and use the mic; some ask for a call. Kokoro voices download on first use.
 

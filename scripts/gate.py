@@ -9,6 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from scripts import swift
 from scripts.inputs import ROOT, tool
 
 LOG_DIR = ROOT / "work" / "gate"
@@ -142,8 +143,9 @@ def execute(step: Step) -> Result:
     return Result(step, code, seconds, log)
 
 
-def budget_seconds() -> float:
-    return float(tool("gate")["full_seconds"])
+def budget(plan: Plan) -> tuple[str, float]:
+    name = "full_seconds" if SWIFT not in plan.steps or swift.module_cache_warm() else "cold_seconds"
+    return f"gate.{name}", float(tool("gate")[name])
 
 
 def run_steps(plan: Plan) -> list[Result]:
@@ -158,6 +160,7 @@ def run_steps(plan: Plan) -> list[Result]:
 
 def run_gate(plan: Plan) -> bool:
     describe(plan)
+    name, limit = budget(plan)
     started = time.monotonic()
     results = run_steps(plan)
     wall = time.monotonic() - started
@@ -165,9 +168,9 @@ def run_gate(plan: Plan) -> bool:
     for result in failed:
         tail = "\n".join(result.log.read_text(encoding="utf-8").splitlines()[-25:])
         sys.stdout.write(f"--- {result.step.name} ({result.log.relative_to(ROOT)})\n{tail}\n")
-    over = plan.selection == "full" and wall > budget_seconds()
+    over = plan.selection == "full" and wall > limit
     if over:
-        sys.stdout.write(f"FAIL  budget gate.full_seconds: {wall:.1f}s > {budget_seconds():.0f}s (pyproject.toml)\n")
+        sys.stdout.write(f"FAIL  budget {name}: {wall:.1f}s > {limit:.0f}s (pyproject.toml)\n")
     green = not failed and not over
     named = f" (failed: {', '.join(result.step.name for result in failed)})" if failed else ""
     passed = len(results) - len(failed)

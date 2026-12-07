@@ -17,6 +17,15 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 
 - SwiftPM can't build inside the Claude Code sandbox: Foundation stages atomic writes in `/var/folders/.../TemporaryItems`, which the sandbox denies. The gate once mirrored `Package.swift` by hand; now `scripts/swift.py` is the only definition, used by the gate (debug) and the app and releases (`-O -wmo`). Independent modules compile at once.
 
+## A 15 s gate from worktree-local caches (2026-12-07)
+
+`scripts/swift.py`, `scripts/gate.py`, `[tool.gate]`
+
+- Debug Swift compiles use batch mode, `-j` and file-hashing incremental builds through an output-file map. Without batch mode the driver ran one frontend per file, each reloading the SDK modules.
+- Every debug module's outputs are kept in `.build/debug/store/<fingerprint>`, so a revert or branch switch is a copy, not a compile. Entries unused for 14 days are pruned. Release builds don't use the store: `./build.sh release` builds twice and must compile both times.
+- Caches stay inside the worktree. A shared store would make a new worktree's first gate warm too, but a cache shared across sessions is ruled out. The first gate in a worktree builds the clang module cache (~60 s), so while that cache is empty the gate is held to `cold_seconds`, not `full_seconds`.
+- Measured on `main` → here: cold 72 → 61 s; no-op 2 s; app edit 6 → 5.5 s; Core edit 8.3 → 8.8 s; revert 8 → 2 s.
+
 ## Isolation: a sandboxed recorder and a networked helper
 
 `[tool.eavesdropper.entitlements]`, `src/swift/EavesdropperCalendar`, `src/swift/Eavesdropper/CalendarClient.swift`

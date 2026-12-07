@@ -10,7 +10,7 @@ from pytest import MonkeyPatch
 
 from scripts import inputs, swift
 from scripts.build import next_version
-from scripts.gate import FULL, LIGHT, comment_rules, plan_for, pushed_ranges
+from scripts.gate import FULL, LIGHT, budget, comment_rules, plan_for, pushed_ranges
 from scripts.inputs import ROOT, tool
 from tests.support.product import acceptance, requests, status
 
@@ -127,7 +127,7 @@ def test_each_value_lives_in_one_place() -> None:
     assert defined_in(rf"\b{re.escape(version)}\b") == {"pyproject.toml"}
     assert defined_in(r"-emit-module-path") == {"scripts/swift.py"}
     assert defined_in(r"com\.djdk\.eavesdropper\.calendar") == {"pyproject.toml"}
-    assert defined_in(r"^full_seconds\s*=") == {"pyproject.toml"}
+    assert defined_in(r"^(full|cold)_seconds\s*=") == {"pyproject.toml"}
     assert not (ROOT / "Package.swift").exists()
 
 
@@ -224,3 +224,30 @@ def test_the_toolchain_identity_is_stable_between_runs() -> None:
     probe = [sys.executable, "-c", "from scripts import swift; print(swift.toolchain())"]
     runs = [subprocess.run(probe, cwd=ROOT, capture_output=True, text=True, check=True).stdout for _ in range(2)]
     assert runs[0] == runs[1] and "Swift version" in runs[0]
+
+
+def test_a_cold_module_cache_gets_the_cold_budget(monkeypatch: MonkeyPatch) -> None:
+    full = plan_for(("src/swift/Eavesdropper/main.swift",), False)
+    light = plan_for(("tests/e2e/lanes.py",), False)
+    monkeypatch.setattr(swift, "module_cache_warm", lambda: False)
+    assert budget(full)[0] == "gate.cold_seconds" and budget(light)[0] == "gate.full_seconds"
+    monkeypatch.setattr(swift, "module_cache_warm", lambda: True)
+    assert budget(full)[0] == "gate.full_seconds"
+
+
+def test_a_stored_module_comes_back_after_its_outputs_are_overwritten(tmp_path: Path) -> None:
+    module = swift.BY_NAME["EavesdropperCore"]
+    entry = tmp_path / "store" / "key"
+    for path in swift.outputs(module, tmp_path)[:2]:
+        path.write_text(f"built {path.name}")
+    swift.save(module, tmp_path, entry)
+    swift.product(module, tmp_path).write_text("another version")
+    assert swift.restore(module, tmp_path, entry)
+    assert swift.product(module, tmp_path).read_text() == "built libEavesdropperCore.a"
+    assert not swift.restore(module, tmp_path, tmp_path / "store" / "missing")
+
+
+def test_build_caches_stay_inside_the_checkout() -> None:
+    for config in ("debug", "release"):
+        assert swift.out_dir(config).is_relative_to(ROOT / ".build")
+    assert ".build/" in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()

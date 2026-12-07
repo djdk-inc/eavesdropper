@@ -78,7 +78,8 @@ CFBundlePackageType = "APPL"
 LSBackgroundOnly = true
 
 [tool.gate]
-full_seconds = 60
+full_seconds = 15
+cold_seconds = 150
 comments = { python = ["comment"], typescript = ["comment"], swift = ["comment", "multiline_comment"] }
 allowed = "^#!|exception:"
 
