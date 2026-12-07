@@ -1,7 +1,6 @@
 .DS_Store
 .build/
 .venv/
-.models/
 __pycache__/
 .ruff_cache/
 work/

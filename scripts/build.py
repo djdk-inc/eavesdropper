@@ -14,13 +14,12 @@ import typer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts import swift
+from scripts import inputs, swift
 
-ROOT = swift.ROOT
+ROOT = inputs.ROOT
 DIST = ROOT / "dist"
 APP = DIST / "Eavesdropper.app"
 INSTALLED = Path("/Applications/Eavesdropper.app")
-CONFIG = ROOT / "config"
 HELPER = Path("Contents/Helpers/Eavesdropper Calendar.app")
 KEYCHAIN = Path.home() / "Library/Keychains/login.keychain-db"
 ADHOC = "-"
@@ -65,8 +64,7 @@ def stamp() -> dict[str, str]:
 
 
 def info_plist(name: str, stamped: dict[str, str]) -> bytes:
-    keys = plistlib.loads((CONFIG / f"{name}.plist").read_bytes())
-    return plistlib.dumps({**keys, **stamped}, sort_keys=True)
+    return plistlib.dumps({**swift.settings()[name], **stamped}, sort_keys=True)
 
 
 def has_identity(identity: str) -> bool:
@@ -153,13 +151,14 @@ def assemble(out: Path, app: Path, identity: str) -> None:
     for folder in (app / "Contents/MacOS", app / "Contents/Resources", helper / "Contents/MacOS"):
         folder.mkdir(parents=True)
     shutil.copy2(out / "Eavesdropper", app / "Contents/MacOS/Eavesdropper")
-    shutil.copytree(ROOT / "models", app / "Contents/Resources/DiarizerModels")
+    inputs.models(app / "Contents/Resources/DiarizerModels")
     shutil.copy2(out / "EavesdropperCalendar", helper / "Contents/MacOS/EavesdropperCalendar")
-    (app / "Contents/Info.plist").write_bytes(info_plist("Eavesdropper", stamped))
-    (helper / "Contents/Info.plist").write_bytes(info_plist("EavesdropperCalendar", stamped))
+    (app / "Contents/Info.plist").write_bytes(info_plist("recorder", stamped))
+    (helper / "Contents/Info.plist").write_bytes(info_plist("calendar", stamped))
     run(["codesign", "--force", "--sign", identity, "--timestamp=none", str(helper)])
-    entitlements = str(CONFIG / "Eavesdropper.entitlements")
-    run(["codesign", "--force", "--sign", identity, "--timestamp=none", "--entitlements", entitlements, str(app)])
+    entitlements = ROOT / ".build/Eavesdropper.entitlements"
+    entitlements.write_bytes(plistlib.dumps(swift.settings()["entitlements"], sort_keys=True))
+    run(["codesign", "--force", "--sign", identity, "--timestamp=none", "--entitlements", str(entitlements), str(app)])
     say(f"built {app}: Eavesdropper {stamped['CFBundleShortVersionString']} (build {stamped['CFBundleVersion']})")
 
 
@@ -273,7 +272,7 @@ def install(any_swift: Annotated[bool, typer.Option()] = False) -> None:
     gate()
     build(adhoc=False, any_swift=any_swift)
     verify_app(APP)
-    bundle_id = str(plistlib.loads((CONFIG / "Eavesdropper.plist").read_bytes())["CFBundleIdentifier"])
+    bundle_id = str(swift.settings()["recorder"]["CFBundleIdentifier"])
     run(["osascript", "-e", f'tell application id "{bundle_id}" to quit'], check=False)
     while run(["pgrep", "-x", "Eavesdropper"], check=False).returncode == 0:
         time.sleep(0.2)

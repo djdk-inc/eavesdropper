@@ -112,8 +112,6 @@ def main(
 ) -> None:
     chosen = seed if seed is not None else random.randrange(10**6)
     rng = random.Random(chosen)
-    if not audio and not speech.ready():
-        raise SystemExit("test voices aren't set up: see Test speech in AGENTS.md (or pass --audio FILE)")
     driver = App(app)
     print(f"{driver.version()} | seed {chosen}", flush=True)
     failed = 0

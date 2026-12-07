@@ -1,0 +1,137 @@
+import re
+import subprocess
+import sys
+import tomllib
+from pathlib import Path
+
+from scripts.build import next_version
+from scripts.gate import FULL, LIGHT, comment_rules, plan_for, pushed_ranges
+from scripts.inputs import ROOT, tool
+from tests.support.product import acceptance, requests, status
+
+NULL = "0" * 40
+HEX64 = re.compile(r"^[0-9a-f]{64}$")
+CANARIES = {
+    "python": ("canary.py", "# a comment\nVALUE = 1\n"),
+    "swift": ("canary.swift", "// a comment\nlet value = 1\n"),
+    "typescript": ("canary.ts", "// a comment\nconst value = 1;\n"),
+}
+
+
+def scan(path: Path) -> subprocess.CompletedProcess[str]:
+    args = [str(ROOT / ".venv/bin/ast-grep"), "scan", "--inline-rules", comment_rules(), str(path)]
+    return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+def tracked_text() -> dict[str, str]:
+    names = subprocess.run(["git", "ls-files"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
+    suffixes = (".toml", ".py", ".json", ".swift", ".ts", ".sh", ".patch")
+    skip = ("uv.lock", "tests/test_repo.py")
+    return {
+        name: (ROOT / name).read_text(encoding="utf-8")
+        for name in names
+        if name.endswith(suffixes) and name not in skip
+    }
+
+
+def defined_in(pattern: str) -> set[str]:
+    return {name for name, text in tracked_text().items() if re.search(pattern, text, flags=re.MULTILINE)}
+
+
+def test_every_comment_rule_rejects_its_canary(tmp_path: Path) -> None:
+    assert sorted(tool("gate")["comments"]) == sorted(CANARIES)
+    for language, (name, source) in CANARIES.items():
+        (tmp_path / name).write_text(source)
+        result = scan(tmp_path / name)
+        assert result.returncode != 0 and f"no-comments-{language}" in result.stdout + result.stderr
+
+
+def test_a_marked_exception_passes(tmp_path: Path) -> None:
+    (tmp_path / "marked.swift").write_text("let value = 1 // exception: mirrors the wire format\n")
+    assert scan(tmp_path / "marked.swift").returncode == 0
+
+
+def test_every_directive_is_enforced_or_explained() -> None:
+    spec = tool("directives")
+    enforced, prose = spec["enforced"], spec["prose"]
+    assert sorted(int(n) for n in [*enforced, *prose]) == list(range(1, spec["through"] + 1))
+    assert [path for paths in enforced.values() for path in paths if not (ROOT / path).exists()] == []
+
+
+def test_every_shipped_or_started_fr_is_named_by_a_test() -> None:
+    corpus = "\n".join(
+        p.read_text(encoding="utf-8") for d in ("tests/e2e", "tests/swift") for p in (ROOT / d).rglob("*.*")
+    )
+    tracked = [fr for fr, body in requests().items() if status(body) in ("done", "in progress")]
+    assert [fr for fr in tracked if f"{fr}:" not in corpus and f'"{fr}"' not in corpus] == []
+
+
+def test_the_fr_parser_skips_examples() -> None:
+    sample = "```md\n### FR-000: example\n- **Status:** done\n```\n\n### FR-001: real\n\n- **Status:** done\n"
+    assert list(requests(sample)) == ["FR-001"]
+
+
+def test_fr1_has_the_lines_its_live_test_checks() -> None:
+    from tests.e2e.fr1 import KEYS
+
+    assert len(acceptance("FR-1")) == len(KEYS)
+
+
+def test_gate_selection() -> None:
+    assert plan_for(("README.md", "assets/icon.png", "evals/e2e.jsonl"), False).selection == "none"
+    assert plan_for(("tests/e2e/lanes.py", "tests/support/app.py"), False).steps == LIGHT
+    for path in ("src/swift/Eavesdropper/main.swift", "scripts/gate.py", "pyproject.toml", "x"):
+        assert plan_for((path,), False).steps == FULL
+    assert plan_for(None, False).selection == "full"
+
+
+def test_pushed_ranges_use_the_default_for_a_new_branch() -> None:
+    assert pushed_ranges(f"refs/heads/a {'1' * 40} refs/heads/a {NULL}", "origin/main") == [("origin/main", "1" * 40)]
+    assert pushed_ranges("garbage", "origin/main") is None
+
+
+def test_the_recorder_is_sandboxed_with_no_network() -> None:
+    entitlements = tool("eavesdropper")["entitlements"]
+    assert entitlements["com.apple.security.app-sandbox"] is True
+    assert [key for key in entitlements if key.startswith("com.apple.security.network.")] == []
+
+
+def test_only_the_calendar_helper_touches_the_network() -> None:
+    recorder = ROOT / "src/swift/Eavesdropper"
+    networked = [path.name for path in recorder.glob("*.swift") if "URLSession" in path.read_text(encoding="utf-8")]
+    assert networked == ["main.swift"]
+    assert "network-selftest" in (recorder / "main.swift").read_text(encoding="utf-8")
+
+
+def test_every_permission_has_a_usage_description() -> None:
+    recorder = tool("eavesdropper")["recorder"]
+    for key in ("NSMicrophoneUsageDescription", "NSAudioCaptureUsageDescription", "NSAppleEventsUsageDescription"):
+        assert str(recorder.get(key, "")).startswith("Eavesdropper ")
+    assert recorder["LSUIElement"] is True
+
+
+def test_every_input_is_pinned_by_sha256() -> None:
+    spec = tool("eavesdropper")
+    pins = [*spec["models"]["files"].values(), spec["fluidaudio"]["sha256"], *tool("e2e")["kokoro"]["files"].values()]
+    assert all(HEX64.match(pin) for pin in pins)
+    assert "/resolve/" in spec["models"]["url"] and re.search(r"/[0-9a-f]{40}/$", spec["models"]["url"])
+
+
+def test_each_value_lives_in_one_place() -> None:
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    assert defined_in(rf"\b{re.escape(version)}\b") == {"pyproject.toml"}
+    assert defined_in(r"-emit-module-path") == {"scripts/swift.py"}
+    assert defined_in(r"com\.djdk\.eavesdropper\.calendar") == {"pyproject.toml"}
+    assert defined_in(r"^full_seconds\s*=") == {"pyproject.toml"}
+    assert not (ROOT / "Package.swift").exists()
+
+
+def test_release_refuses_a_major_bump() -> None:
+    args = [sys.executable, "scripts/build.py", "release", "major", "--dry-run"]
+    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, check=False)
+    assert result.returncode != 0 and "named release" in result.stdout + result.stderr
+
+
+def test_versions() -> None:
+    assert next_version("0.8.3", "minor") == "0.9.0"
+    assert next_version("0.8.3", "patch") == "0.8.4"

@@ -1,13 +1,14 @@
+import hashlib
 import os
 import subprocess
-import tomllib
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
-ROOT = Path(__file__).resolve().parent.parent
-VENDOR = Path("src/swift/Vendor/FluidAudio/Sources")
+from scripts.inputs import FLUIDAUDIO, ROOT, fluidaudio, tool
+
+VENDOR = (FLUIDAUDIO / "Sources").relative_to(ROOT)
 Config = Literal["debug", "release"]
 Kind = Literal["c", "c++", "library", "executable"]
 
@@ -41,9 +42,8 @@ APP = ("Eavesdropper", "EavesdropperCalendar")
 CHECKS = ("DetectorChecks",)
 
 
-def settings() -> dict[str, str]:
-    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    return {key: str(value) for key, value in data["tool"]["eavesdropper"].items()}
+def settings() -> dict[str, Any]:
+    return tool("eavesdropper")
 
 
 def out_dir(config: Config) -> Path:
@@ -150,21 +150,41 @@ class BuildError(Exception):
     pass
 
 
-def compile_module(module: Module, config: Config, out: Path, extra: dict[str, str]) -> str:
-    result = subprocess.run(
-        command(module, config, out), cwd=ROOT, env=environment(out, extra), capture_output=True, text=True, check=False
-    )
+def product(module: Module, out: Path) -> Path:
+    if module.kind in ("c", "c++"):
+        return out / f"{module.name}.o"
+    return out / (f"lib{module.name}.a" if module.kind == "library" else module.name)
+
+
+def fingerprint(module: Module, args: list[str], extra: dict[str, str], deps: list[str]) -> str:
+    digest = hashlib.sha256(repr((args, sorted(extra.items()), deps)).encode())
+    for path in sorted(p for p in (ROOT / module.path).rglob("*") if p.is_file()):
+        digest.update(str(path.relative_to(ROOT)).encode() + path.read_bytes())
+    return digest.hexdigest()
+
+
+def compile_module(module: Module, config: Config, out: Path, extra: dict[str, str], deps: list[str]) -> str:
+    args = command(module, config, out)
+    key = fingerprint(module, args, extra, deps)
+    stamp = out / f"{module.name}.key"
+    if product(module, out).exists() and stamp.is_file() and stamp.read_text() == key:
+        return key
+    stamp.unlink(missing_ok=True)
+    result = subprocess.run(args, cwd=ROOT, env=environment(out, extra), capture_output=True, text=True, check=False)
     noise = "couldn't create cache file"
     log = "\n".join(line for line in (result.stdout + result.stderr).splitlines() if noise not in line)
     if result.returncode != 0:
         raise BuildError(f"{module.name}:\n{log}")
-    return module.name
+    stamp.write_text(key)
+    return key
 
 
 def build(names: tuple[str, ...], config: Config, extra: dict[str, str] | None = None) -> Path:
     out = out_dir(config)
     (out / "ModuleCache").mkdir(parents=True, exist_ok=True)
     modules = closure(names)
+    if "FluidAudio" in (module.name for module in modules):
+        fluidaudio()
     with ThreadPoolExecutor(max_workers=len(modules)) as pool:
         futures: dict[str, Future[str]] = {}
         for module in modules:
@@ -176,9 +196,7 @@ def build(names: tuple[str, ...], config: Config, extra: dict[str, str] | None =
 
 
 def after(waits: list[Future[str]], module: Module, config: Config, out: Path, extra: dict[str, str]) -> str:
-    for wait in waits:
-        wait.result()
-    return compile_module(module, config, out, extra)
+    return compile_module(module, config, out, extra, [wait.result() for wait in waits])
 
 
 def toolchain_matches() -> tuple[bool, str]:

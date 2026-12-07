@@ -2,15 +2,16 @@ import json
 import re
 import subprocess
 import time
-import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any, cast
 
-ROOT = Path(__file__).resolve().parent.parent.parent
-FIXTURE: dict[str, Any] = tomllib.loads((ROOT / "tests/fixtures/e2e.toml").read_text(encoding="utf-8"))
+from scripts.inputs import ROOT as ROOT
+from scripts.inputs import tool
+
+FIXTURE: dict[str, Any] = tool("e2e")
 THRESHOLDS: dict[str, float] = FIXTURE["thresholds"]
 
 
