@@ -1,8 +1,8 @@
-.build*/
-*.app/
-.models/
-dist/
+.DS_Store
+.build/
 .venv/
-.tmp/
+.models/
 __pycache__/
-fr1-live-result.json
+.ruff_cache/
+work/
+dist/

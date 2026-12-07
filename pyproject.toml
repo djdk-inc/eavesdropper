@@ -1,0 +1,46 @@
+[project]
+name = "eavesdropper"
+version = "0.8.0"
+description = "Menu bar app that records, transcribes and summarizes your Zoom, Meet and WhatsApp calls on this Mac."
+requires-python = ">=3.14,<3.15"
+dependencies = []
+
+[dependency-groups]
+dev = [
+    "ast-grep-cli",
+    "pyright",
+    "pytest",
+    "ruff",
+    "typer",
+]
+speech = [
+    "kokoro-onnx",
+    "numpy",
+]
+
+[tool.uv]
+package = false
+default-groups = "all"
+
+[tool.eavesdropper]
+swift = "Apple Swift version 6.4 (swiftlang-6.4.0.34.1 clang-2100.3.34.1)"
+macos = "26.0"
+signing_identity = "DJDK Local Code Signing"
+
+[tool.ruff]
+line-length = 120
+target-version = "py314"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+include = ["scripts", "tests"]
+extraPaths = ["."]
+pythonVersion = "3.14"
+
+[tool.pytest.ini_options]
+testpaths = ["tests/conformance"]
+addopts = ["-q", "-p", "no:cacheprovider"]
+pythonpath = ["."]

@@ -1,0 +1,187 @@
+import os
+import subprocess
+import tomllib
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+ROOT = Path(__file__).resolve().parent.parent
+VENDOR = Path("src/swift/Vendor/FluidAudio/Sources")
+Config = Literal["debug", "release"]
+Kind = Literal["c", "c++", "library", "executable"]
+
+
+@dataclass(frozen=True)
+class Module:
+    name: str
+    kind: Kind
+    path: Path
+    deps: tuple[str, ...] = ()
+    defines: tuple[str, ...] = ()
+
+
+MODULES = (
+    Module("FastClusterWrapper", "c++", VENDOR / "FastClusterWrapper"),
+    Module("MachTaskSelfWrapper", "c", VENDOR / "MachTaskSelfWrapper"),
+    Module("EavesdropperCore", "library", Path("src/swift/EavesdropperCore")),
+    Module(
+        "FluidAudio",
+        "library",
+        VENDOR / "FluidAudio",
+        ("FastClusterWrapper", "MachTaskSelfWrapper"),
+        ("Diarizer",),
+    ),
+    Module("Eavesdropper", "executable", Path("src/swift/Eavesdropper"), ("EavesdropperCore", "FluidAudio")),
+    Module("EavesdropperCalendar", "executable", Path("src/swift/EavesdropperCalendar"), ("EavesdropperCore",)),
+    Module("DetectorChecks", "executable", Path("tests/swift/DetectorChecks"), ("EavesdropperCore",)),
+)
+BY_NAME = {module.name: module for module in MODULES}
+APP = ("Eavesdropper", "EavesdropperCalendar")
+CHECKS = ("DetectorChecks",)
+
+
+def settings() -> dict[str, str]:
+    data = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    return {key: str(value) for key, value in data["tool"]["eavesdropper"].items()}
+
+
+def out_dir(config: Config) -> Path:
+    return ROOT / ".build" / config
+
+
+def sources(module: Module, suffixes: tuple[str, ...]) -> list[str]:
+    return sorted(str(path.relative_to(ROOT)) for path in (ROOT / module.path).rglob("*") if path.suffix in suffixes)
+
+
+def closure(names: tuple[str, ...]) -> list[Module]:
+    seen: dict[str, Module] = {}
+
+    def visit(name: str) -> None:
+        if name in seen:
+            return
+        module = BY_NAME[name]
+        for dep in module.deps:
+            visit(dep)
+        seen[name] = module
+
+    for name in names:
+        visit(name)
+    return list(seen.values())
+
+
+def environment(out: Path, extra: dict[str, str]) -> dict[str, str]:
+    return {
+        **os.environ,
+        **extra,
+        "CLANG_MODULE_CACHE_PATH": str(out / "ModuleCache"),
+        "xcrun_nocache": "1",
+        "LC_ALL": "C",
+        "TZ": "UTC",
+        "ZERO_AR_DATE": "1",
+    }
+
+
+def command(module: Module, config: Config, out: Path) -> list[str]:
+    target = f"arm64-apple-macos{settings()['macos']}"
+    if module.kind in ("c", "c++"):
+        compiler = "clang++" if module.kind == "c++" else "clang"
+        optimize = "-O2" if config == "release" else "-O0"
+        return [
+            compiler,
+            "-target",
+            target,
+            optimize,
+            "-c",
+            "-fmodules",
+            f"-fmodules-cache-path={out / 'ModuleCache'}",
+            "-I",
+            str(ROOT / module.path / "include"),
+            *sources(module, (".c", ".cpp")),
+            "-o",
+            str(out / f"{module.name}.o"),
+        ]
+    swift_flags = ["-O", "-wmo"] if config == "release" else ["-Onone", "-DDEBUG"]
+    deps = closure(module.deps)
+    includes = [arg for dep in deps if dep.kind in ("c", "c++") for arg in ("-I", str(ROOT / dep.path / "include"))]
+    base = [
+        "swiftc",
+        "-target",
+        target,
+        "-swift-version",
+        "5",
+        *swift_flags,
+        "-DSWIFT_PACKAGE",
+        "-module-name",
+        module.name,
+        "-module-cache-path",
+        str(out / "ModuleCache"),
+        "-I",
+        str(out),
+        *includes,
+        *(f"-D{define}" for define in module.defines),
+    ]
+    files = sources(module, (".swift",))
+    if module.kind == "library":
+        return [
+            *base,
+            "-parse-as-library",
+            "-emit-library",
+            "-static",
+            "-emit-module",
+            "-emit-module-path",
+            str(out / f"{module.name}.swiftmodule"),
+            "-o",
+            str(out / f"lib{module.name}.a"),
+            *files,
+        ]
+    links: list[str] = []
+    for dep in deps:
+        if dep.kind == "library":
+            links += [f"-l{dep.name}"]
+        else:
+            links += [str(out / f"{dep.name}.o")]
+    if any(dep.kind == "c++" for dep in deps):
+        links.append("-lc++")
+    return [*base, "-L", str(out), *links, *files, "-o", str(out / module.name)]
+
+
+class BuildError(Exception):
+    pass
+
+
+def compile_module(module: Module, config: Config, out: Path, extra: dict[str, str]) -> str:
+    result = subprocess.run(
+        command(module, config, out), cwd=ROOT, env=environment(out, extra), capture_output=True, text=True, check=False
+    )
+    noise = "couldn't create cache file"
+    log = "\n".join(line for line in (result.stdout + result.stderr).splitlines() if noise not in line)
+    if result.returncode != 0:
+        raise BuildError(f"{module.name}:\n{log}")
+    return module.name
+
+
+def build(names: tuple[str, ...], config: Config, extra: dict[str, str] | None = None) -> Path:
+    out = out_dir(config)
+    (out / "ModuleCache").mkdir(parents=True, exist_ok=True)
+    modules = closure(names)
+    with ThreadPoolExecutor(max_workers=len(modules)) as pool:
+        futures: dict[str, Future[str]] = {}
+        for module in modules:
+            waits = [futures[dep] for dep in module.deps]
+            futures[module.name] = pool.submit(after, waits, module, config, out, extra or {})
+        for future in futures.values():
+            future.result()
+    return out
+
+
+def after(waits: list[Future[str]], module: Module, config: Config, out: Path, extra: dict[str, str]) -> str:
+    for wait in waits:
+        wait.result()
+    return compile_module(module, config, out, extra)
+
+
+def toolchain_matches() -> tuple[bool, str]:
+    shown = subprocess.run(["swift", "--version"], capture_output=True, text=True, check=False)
+    want = settings()["swift"]
+    return want in shown.stdout + shown.stderr, want

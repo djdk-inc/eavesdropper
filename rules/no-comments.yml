@@ -1,0 +1,9 @@
+id: no-comments
+language: python
+severity: error
+message: "No comments in code: remove it, or mark it 'exception: <reason>'. Reasons go in HISTORY.md."
+rule:
+  all:
+    - kind: comment
+    - not:
+        regex: '^#!|exception:'
