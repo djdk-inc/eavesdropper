@@ -52,6 +52,8 @@ There is no CI (development directive 25). The pre-push hook is the gate.
 - Never skip it: `--no-verify`, `LEFTHOOK=0` and `core.hooksPath` overrides are denied in `.claude/settings.json`. A SessionStart hook sets `core.hooksPath=.githooks`.
 - `main` moves only through `land <branch...>`: it rebases each branch onto `origin/main`, runs this hook on the combined tree, and fast-forwards `main` only when green; a conflicting or red branch is ejected and the rest land. Direct and force pushes to `main` are denied.
 - A pushed, green branch is ready to land.
+- A push of only deletes, notes or tags skips the gate. A green push of a clean HEAD writes the gate record
+  `<git common dir>/land/gate/<sha>` that `land --auto` reads.
 - The gate builds with `swiftc`, not SwiftPM: SwiftPM can't build inside the Claude Code sandbox. A `Package.swift` change fails the gate until `.githooks/check` mirrors it. The hermetic release build, `verify.sh` and `verify-reproducible.sh` stay release checks (`./build.sh install`, `./release.sh`); the live tests need the installed app, mic and speakers.
 
 ## How to operate
