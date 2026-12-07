@@ -53,7 +53,7 @@ uv run python tests/e2e/listen.py --rounds 3       # generated meetings through 
 uv run python tests/e2e/fr1.py --whatsapp --meet   # every FR-1 acceptance line
 ```
 
-The app binary's modes (`Eavesdropper.app/Contents/MacOS/Eavesdropper`): `--version`, `--probe`, `--meetings`, `--inspect <id|newest>`, `--control start|stop`, `--lane <lane> <record|video> <on|off|default>`, `--listen-for <s>`, `--record <pid> <s> <folder>`, `--recover`, `--finish <id>`, `--delete <id>`, `--transcribe -`, `--summarize`, `--calendar`, `--render`, `--mic-probe <s>`, `--network-selftest`.
+The app binary's modes (`Eavesdropper.app/Contents/MacOS/Eavesdropper`): `--version`, `--probe`, `--meetings`, `--inspect <id|newest>`, `--control start|stop`, `--lane <lane> <record|video> <on|off|default>`, `--listen-for <s> [--video]`, `--recover`, `--finish <id>`, `--delete <id>`, `--transcribe <file|-> [--speakers]`, `--summarize < meeting.json`, `--calendar [url] [--whatsapp]`, `--network-selftest`. Anything else starting `--` exits 2.
 
 ## Releases
 

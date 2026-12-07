@@ -76,48 +76,16 @@ def ensure_identity(identity: str) -> None:
         with tempfile.TemporaryDirectory() as work:
             key, cert, p12 = (f"{work}/key.pem", f"{work}/cert.pem", f"{work}/id.p12")
             password = run(["openssl", "rand", "-hex", "16"]).stdout.strip()
-            run(
-                [
-                    "openssl",
-                    "req",
-                    "-x509",
-                    "-newkey",
-                    "rsa:2048",
-                    "-nodes",
-                    "-days",
-                    "3650",
-                    "-subj",
-                    f"/CN={identity}",
-                    "-addext",
-                    "keyUsage=critical,digitalSignature",
-                    "-addext",
-                    "extendedKeyUsage=critical,codeSigning",
-                    "-addext",
-                    "basicConstraints=critical,CA:false",
-                    "-keyout",
-                    key,
-                    "-out",
-                    cert,
-                ]
+            usage = (
+                "keyUsage=critical,digitalSignature",
+                "extendedKeyUsage=critical,codeSigning",
+                "basicConstraints=critical,CA:false",
             )
-            run(
-                [
-                    "openssl",
-                    "pkcs12",
-                    "-export",
-                    "-legacy",
-                    "-inkey",
-                    key,
-                    "-in",
-                    cert,
-                    "-name",
-                    identity,
-                    "-passout",
-                    f"pass:{password}",
-                    "-out",
-                    p12,
-                ]
-            )
+            extensions = [arg for ext in usage for arg in ("-addext", ext)]
+            req = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650"]
+            run([*req, "-subj", f"/CN={identity}", *extensions, "-keyout", key, "-out", cert])
+            pkcs12 = ["openssl", "pkcs12", "-export", "-legacy"]
+            run([*pkcs12, "-inkey", key, "-in", cert, "-name", identity, "-passout", f"pass:{password}", "-out", p12])
             run(["security", "import", p12, "-k", str(KEYCHAIN), "-P", password, "-T", "/usr/bin/codesign"])
         say(f"created signing identity: {identity}")
     trusted = run(["security", "find-identity", "-v", "-p", "codesigning", str(KEYCHAIN)]).stdout
@@ -175,29 +143,36 @@ def entitlements(path: Path) -> dict[str, Any]:
     return plistlib.loads(xml.encode()) if xml.strip() else {}
 
 
+def succeeds(*args: str | Path) -> bool:
+    return run([str(arg) for arg in args], check=False).returncode == 0
+
+
+def models_match(folder: Path) -> bool:
+    pins: dict[str, str] = swift.settings()["models"]["files"]
+    return all((folder / name).is_file() and inputs.sha256(folder / name) == pin for name, pin in pins.items())
+
+
 def verify_app(app: Path) -> None:
     if not app.is_dir():
         raise typer.Exit(fail(f"no app at {app}: run ./build.sh build"))
-    recorder = entitlements(app)
+    recorder, binary = entitlements(app), app / "Contents/MacOS/Eavesdropper"
     checks = {
         "recorder is sandboxed": recorder.get("com.apple.security.app-sandbox") is True,
         "recorder has no network entitlement": not any(
             key.startswith("com.apple.security.network.") for key in recorder
         ),
-        "signatures are valid": run(["codesign", "--verify", "--deep", "--strict", str(app)], check=False).returncode
-        == 0,
+        "signatures are valid": succeeds("codesign", "--verify", "--deep", "--strict", app),
         "calendar helper cannot record audio": "com.apple.security.device.audio-input"
         not in entitlements(app / HELPER),
-        "recorder cannot reach the network": run(
-            [str(app / "Contents/MacOS/Eavesdropper"), "--network-selftest"], check=False
-        ).returncode
-        == 0,
+        "recorder cannot reach the network": succeeds(binary, "--network-selftest"),
+        "diarizer models match their pins": models_match(app / "Contents/Resources/DiarizerModels"),
+        "version matches pyproject.toml": f"Eavesdropper {version()} " in run([str(binary), "--version"]).stdout,
     }
     for name, ok in checks.items():
         say(f"{'ok  ' if ok else 'FAIL'} {name}")
     if not all(checks.values()):
         raise typer.Exit(1)
-    say(run([str(app / "Contents/MacOS/Eavesdropper"), "--version"]).stdout.strip())
+    say(run([str(binary), "--version"]).stdout.strip())
 
 
 def tree_hash(app: Path) -> str:
@@ -274,7 +249,10 @@ def install(any_swift: Annotated[bool, typer.Option()] = False) -> None:
     verify_app(APP)
     bundle_id = str(swift.settings()["recorder"]["CFBundleIdentifier"])
     run(["osascript", "-e", f'tell application id "{bundle_id}" to quit'], check=False)
-    while run(["pgrep", "-x", "Eavesdropper"], check=False).returncode == 0:
+    deadline = time.monotonic() + 30
+    while succeeds("pgrep", "-x", "Eavesdropper"):
+        if time.monotonic() > deadline:
+            raise typer.Exit(fail("Eavesdropper did not quit within 30 s; quit it and run install again"))
         time.sleep(0.2)
     shutil.rmtree(INSTALLED, ignore_errors=True)
     run(["ditto", str(APP), str(INSTALLED)])
@@ -311,6 +289,9 @@ def release(
 ) -> None:
     if bump not in ("patch", "minor"):
         raise typer.Exit(fail(f"bump is patch or minor, not {bump}: x is a named release only David cuts"))
+    if notes is not None and not notes.is_file():
+        raise typer.Exit(fail(f"no release notes at {notes}"))
+    body = notes.read_text(encoding="utf-8") if notes else f"{bump} release."
     level: Literal["patch", "minor"] = "minor" if bump == "minor" else "patch"
     new = next_version(version(), level)
     tag = f"v{new}"
@@ -343,7 +324,6 @@ def release(
     git("push", "-q", "origin", "HEAD:main", tag)
     if git("ls-remote", "origin", "refs/heads/main").split()[0] != git("rev-parse", "HEAD"):
         raise typer.Exit(fail("push did not land on origin/main"))
-    body = notes.read_text(encoding="utf-8") if notes else f"{bump} release."
     body += f"\n\nSHA-256 `{digest}`. Rebuild: check out `{tag}`, run `./build.sh build --adhoc`."
     run(
         ["gh", "release", "create", tag, str(archive), str(checksum), "--title", f"Eavesdropper {new}", "--notes", body]

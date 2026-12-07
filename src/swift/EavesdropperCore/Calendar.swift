@@ -141,6 +141,18 @@ public func parseICS(_ text: String) -> [CalendarEvent] {
     return events
 }
 
+extension CalendarEvent {
+    public func occurrence(near now: Date) -> CalendarEvent {
+        guard isRecurring, let start else { return self }
+        let calendar = Foundation.Calendar.current
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: start), to: calendar.startOfDay(for: now)).day ?? 0
+        var copy = self
+        copy.start = calendar.date(byAdding: .day, value: days, to: start)
+        copy.end = end.flatMap { calendar.date(byAdding: .day, value: days, to: $0) }
+        return copy
+    }
+}
+
 public func findEvent(in events: [CalendarEvent], app: CallApp, meetingKey: String?, at now: Date) -> CalendarEvent? {
     let live = events.filter { $0.status?.uppercased() != "CANCELLED" }
     let distance = { (e: CalendarEvent) in abs((e.start ?? .distantPast).timeIntervalSince(now)) }
@@ -150,7 +162,7 @@ public func findEvent(in events: [CalendarEvent], app: CallApp, meetingKey: Stri
         if let happening = linked.filter({ $0.overlaps(now, slack: 30 * 60) }).min(by: { distance($0) < distance($1) }) {
             return happening
         }
-        if let series = linked.first(where: \.isRecurring) { return series }
+        if let series = linked.first(where: \.isRecurring) { return series.occurrence(near: now) }
         if let nearest = linked.min(by: { distance($0) < distance($1) }) { return nearest }
     }
 

@@ -4,6 +4,10 @@ import sys
 import tomllib
 from pathlib import Path
 
+import pytest
+from pytest import MonkeyPatch
+
+from scripts import inputs, swift
 from scripts.build import next_version
 from scripts.gate import FULL, LIGHT, comment_rules, plan_for, pushed_ranges
 from scripts.inputs import ROOT, tool
@@ -135,3 +139,58 @@ def test_release_refuses_a_major_bump() -> None:
 def test_versions() -> None:
     assert next_version("0.8.3", "minor") == "0.9.0"
     assert next_version("0.8.3", "patch") == "0.8.4"
+
+
+def test_a_download_with_the_wrong_hash_is_rejected_and_not_cached(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(inputs, "CACHE", tmp_path / "cache")
+    (tmp_path / "file").write_bytes(b"tampered")
+    with pytest.raises(inputs.InputError, match="sha256"):
+        inputs.download((tmp_path / "file").as_uri(), "0" * 64)
+    assert list((tmp_path / "cache").iterdir()) == []
+
+
+def test_a_download_is_cached_by_its_hash(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(inputs, "CACHE", tmp_path / "cache")
+    source = tmp_path / "file"
+    source.write_bytes(b"model")
+    pin = inputs.sha256(source)
+    first = inputs.download(source.as_uri(), pin)
+    source.unlink()
+    assert inputs.download(source.as_uri(), pin) == first and first.read_bytes() == b"model"
+
+
+def test_a_source_edit_changes_the_module_fingerprint() -> None:
+    folder = ROOT / "work/test-fingerprint"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "a.swift").write_text("let a = 1\n")
+    module = swift.Module("Probe", "library", folder.relative_to(ROOT))
+    before = swift.fingerprint(module, ["swiftc"], {}, [])
+    assert swift.fingerprint(module, ["swiftc"], {}, []) == before
+    (folder / "a.swift").write_text("let a = 2\n")
+    assert swift.fingerprint(module, ["swiftc"], {}, []) != before
+    assert swift.fingerprint(module, ["swiftc"], {}, ["dep-changed"]) != swift.fingerprint(module, ["swiftc"], {}, [])
+
+
+def test_a_corrupted_cache_entry_is_downloaded_again(tmp_path: Path, monkeypatch: MonkeyPatch) -> None:
+    monkeypatch.setattr(inputs, "CACHE", tmp_path / "cache")
+    source = tmp_path / "file"
+    source.write_bytes(b"model")
+    pin = inputs.sha256(source)
+    cached = inputs.download(source.as_uri(), pin)
+    cached.write_bytes(b"swapped")
+    assert inputs.download(source.as_uri(), pin).read_bytes() == b"model"
+
+
+def test_release_refuses_missing_notes_before_touching_git(tmp_path: Path) -> None:
+    args = [sys.executable, "scripts/build.py", "release", "patch", "--notes", str(tmp_path / "missing.md")]
+    result = subprocess.run(args, cwd=ROOT, capture_output=True, text=True, check=False)
+    assert result.returncode != 0 and "no release notes" in result.stdout + result.stderr
+
+
+def test_the_documented_app_modes_are_exactly_the_ones_the_binary_handles() -> None:
+    source = (ROOT / "src/swift/Eavesdropper/main.swift").read_text(encoding="utf-8")
+    handled = set(re.findall(r'"(--[a-z-]+)"', source)) - {"--mic-helper"}
+    line = next(
+        line for line in (ROOT / "AGENTS.md").read_text(encoding="utf-8").splitlines() if "binary's modes" in line
+    )
+    assert set(re.findall(r"--[a-z-]+", line)) == handled

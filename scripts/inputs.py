@@ -1,7 +1,9 @@
 import hashlib
+import os
 import shutil
 import subprocess
 import tarfile
+import threading
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,11 +33,14 @@ def sha256(path: Path) -> str:
 def download(url: str, pinned: str) -> Path:
     path = CACHE / pinned
     if path.is_file():
-        return path
+        if sha256(path) == pinned:
+            return path
+        path.unlink()
     CACHE.mkdir(parents=True, exist_ok=True)
-    partial = CACHE / f"{pinned}.part"
+    partial = CACHE / f"{pinned}.{os.getpid()}.{threading.get_ident()}.part"
     curl = subprocess.run(["curl", "-fsSL", "--retry", "3", "-o", str(partial), url], capture_output=True, text=True)
     if curl.returncode != 0:
+        partial.unlink(missing_ok=True)
         raise InputError(f"{url}: {curl.stderr.strip()}")
     if (got := sha256(partial)) != pinned:
         partial.unlink()

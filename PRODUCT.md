@@ -41,16 +41,16 @@ With Record Video on: ScreenCaptureKit, 15 fps, up to 1920 px wide, HEVC.
 
 - Transcribed on-device after the call (SpeechTranscriber). Your mic is `You`; the call is split by voice into `Speaker 1`, `Speaker 2`, … (on-device diarization), or stays `Others` if that fails.
 - Labels are by voice, not name. Similar voices can merge: same-accent female voices often did in live tests. Without headphones, others' words can land under `You`.
-- **Copy Transcript** copies `[mm:ss] Speaker: text` lines.
+- **Copy Transcript** copies `[mm:ss] Speaker: text` lines (`[h:mm:ss]` past an hour).
 
 ## 6. Titles from Google Calendar
 
-- Titled after the invite matched by Meet code or Zoom ID (recurring included), else an event happening now (never all-day). The meeting copies its time, organizer, attendees, location, description and link.
+- Titled after the invite matched by Meet code or Zoom ID (for a recurring invite, the occurrence on the call's day), else an event happening now (never all-day). The meeting copies its time, organizer, attendees, location, description and link.
 - WhatsApp takes an invite only if it mentions WhatsApp, else "WhatsApp call – <time>". If the calendar can't be read, the title is the start time.
 
 ## 7. Start Listening
 
-Spy → Start Listening (⌘L) records your mic and everything the Mac plays until **Stop Listening**, pausing call detection. Saved as "Manual recording – <time>" and finished like a call.
+Spy → Start Listening (⌘L) records your mic and everything the Mac plays until **Stop Listening**, pausing call detection. Titled after an invite happening now, else "Manual recording – <time>", and finished like a call.
 
 ## 8. Notes
 
