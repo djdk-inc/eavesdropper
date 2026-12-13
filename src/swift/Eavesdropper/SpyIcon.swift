@@ -13,23 +13,20 @@ func drawSpy(listening: Bool) {
     NSColor.black.setFill()
     let context = NSGraphicsContext.current
 
-    let ghost = NSBezierPath()
-    let left = 2.0, right = 16.0, base = 3.4, bump = (right - left) / 3
-    ghost.move(to: NSPoint(x: left, y: base))
-    ghost.line(to: NSPoint(x: left, y: 9.6))
-    ghost.curve(to: NSPoint(x: right, y: 9.6), controlPoint1: NSPoint(x: left, y: 17.8), controlPoint2: NSPoint(x: right, y: 17.8))
-    ghost.line(to: NSPoint(x: right, y: base))
-    for i in 0..<3 {
-        let from = right - Double(i) * bump
-        ghost.curve(to: NSPoint(x: from - bump, y: base), controlPoint1: NSPoint(x: from, y: -0.6), controlPoint2: NSPoint(x: from - bump, y: -0.6))
-    }
-    ghost.close()
-    ghost.fill()
-
+    NSBezierPath(roundedRect: NSRect(x: 4.6, y: 10.2, width: 8.8, height: 6.8), xRadius: 3.4, yRadius: 3.4).fill()
+    NSBezierPath(roundedRect: NSRect(x: 1.0, y: 9.8, width: 16.0, height: 2.0), xRadius: 1.0, yRadius: 1.0).fill()
     context?.compositingOperation = .clear
-    NSBezierPath(ovalIn: NSRect(x: 5.0, y: 8.0, width: 2.8, height: 3.8)).fill()
-    NSBezierPath(ovalIn: NSRect(x: 10.2, y: 8.0, width: 2.8, height: 3.8)).fill()
-    NSBezierPath(ovalIn: NSRect(x: 7.8, y: 4.6, width: 2.4, height: 2.2)).fill()
+    NSBezierPath(rect: NSRect(x: 4.0, y: 12.1, width: 10.0, height: 0.8)).fill()
+    context?.compositingOperation = .sourceOver
+
+    for centerX in [5.4, 12.6] {
+        NSBezierPath(ovalIn: NSRect(x: centerX - 3.5, y: 2.0, width: 7.0, height: 7.0)).fill()
+    }
+    NSBezierPath(rect: NSRect(x: 8.6, y: 5.4, width: 0.8, height: 1.2)).fill()
+    context?.compositingOperation = .clear
+    for centerX in [5.4, 12.6] {
+        NSBezierPath(ovalIn: NSRect(x: centerX - 2.0, y: 5.4, width: 1.5, height: 1.9)).fill()
+    }
     context?.compositingOperation = .sourceOver
 
     if listening {
