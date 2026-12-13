@@ -100,3 +100,11 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 `.gitattributes`
 
 - Every change appends a section here, so whenever one in-flight branch landed, the next conflicted in this file and `land` ejected it; force push is denied, so the fix was a rebase under a new branch name. `HISTORY.md merge=union` keeps both sides' lines (development directive 25); two sections appended at once may lose the blank line between them.
+
+## Menu naming, Local lane and icon (2026-12-13)
+
+`main.swift`, `Lanes.swift`, `CallRecorder.swift`, `SpyIcon.swift`
+
+- Start Listening became the Local lane (first in Lanes) with the same Record Calls and Record Video switches; Start Recording honors both, so video-only works. `CallRecorder(audio:)` skips mic and call capture when Record Calls is off.
+- The Drive folder for Local stays `Start Listening` so earlier recordings keep one folder.
+- The icon is drawn for 18 pt at 2x and checked at real pixel size: details drawn at 16x zoom (eyes, smile) blurred in the menu bar, so shapes are bold and few.
