@@ -13,12 +13,21 @@ public struct LaneSettings: Equatable, Sendable {
 public enum LaneSwitch: String, Sendable { case record, video }
 
 public extension CallApp {
-    static let lanes: [CallApp] = [.zoom, .meet, .whatsapp, .manual]
+    static let lanes: [CallApp] = [.manual, .zoom, .meet, .whatsapp]
 
     var defaultLane: LaneSettings {
         switch self {
         case .zoom, .meet, .manual: LaneSettings(record: true, video: false)
         case .whatsapp: LaneSettings(record: true, video: true)
+        }
+    }
+
+    var menuName: String {
+        switch self {
+        case .zoom: "Zoom"
+        case .meet: "Google Meet"
+        case .whatsapp: "WhatsApp"
+        case .manual: "Local"
         }
     }
 
@@ -37,7 +46,7 @@ public func laneKey(_ app: CallApp, _ setting: LaneSwitch) -> String { "lane.\(a
 public func laneSettings(_ app: CallApp, stored: (String) -> Bool?) -> LaneSettings {
     let defaults = app.defaultLane
     return LaneSettings(
-        record: app == .manual ? true : stored(laneKey(app, .record)) ?? defaults.record,
+        record: stored(laneKey(app, .record)) ?? defaults.record,
         video: stored(laneKey(app, .video)) ?? defaults.video
     )
 }

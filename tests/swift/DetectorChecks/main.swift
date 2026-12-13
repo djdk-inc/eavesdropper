@@ -227,11 +227,12 @@ expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", input: true)], ta
 expect(detectCall(processes: [proc(8, "net.whatsapp.WhatsApp", output: true)], tabURLs: noTabs) == nil, "FR-1: WhatsApp voice note playing is not a call")
 expect(detectCall(processes: [proc(8, "desktop.WhatsApp", input: true, output: true)], tabURLs: noTabs)?.app == .whatsapp, "FR-1: older WhatsApp desktop app")
 
-expect(CallApp.lanes == [.zoom, .meet, .whatsapp, .manual], "FR-1: lanes in menu order")
+expect(CallApp.lanes == [.manual, .zoom, .meet, .whatsapp], "FR-1: lanes in menu order")
 expect(laneSettings(.zoom) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Zoom: sound recorded by default, no video")
 expect(laneSettings(.meet) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Meet: sound recorded by default, no video")
 expect(laneSettings(.whatsapp) { _ in nil } == LaneSettings(record: true, video: true), "FR-1: WhatsApp: recorded with video by default")
-expect(laneSettings(.manual) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Start Listening: no video by default")
+expect(laneSettings(.manual) { _ in nil } == LaneSettings(record: true, video: false), "FR-1: Local: sound only by default")
+expect(laneSettings(.manual) { [laneKey(.manual, .record): false, laneKey(.manual, .video): true][$0] } == LaneSettings(record: false, video: true), "FR-1: Local: video only when Record Calls is off")
 let stored = [laneKey(.zoom, .record): true, laneKey(.zoom, .video): true, laneKey(.whatsapp, .video): false, laneKey(.meet, .record): true]
 expect(laneSettings(.zoom) { stored[$0] } == LaneSettings(record: true, video: true), "FR-1: Zoom switched on, with video")
 expect(laneSettings(.meet) { stored[$0] } == LaneSettings(record: true, video: false), "FR-1: Meet switched on, sound only")
@@ -263,7 +264,7 @@ expect(capturedApps(for: Call(app: .meet, processObjectIDs: [5], meetingURL: mee
        "FR-1: Meet in Safari: Safari's windows, not WebKit's")
 expect(capturedApps(for: waCall!, processes: [proc(8, "net.whatsapp.WhatsApp"), proc(9, "net.whatsapp.WhatsApp.ServiceExtension")]) == ["net.whatsapp.WhatsApp"],
        "FR-1: WhatsApp: WhatsApp's windows")
-expect(capturedApps(for: Call(app: .manual, processObjectIDs: []), processes: []) == [], "FR-1: Start Listening: the whole screen")
+expect(capturedApps(for: Call(app: .manual, processObjectIDs: []), processes: []) == [], "FR-1: Local: the whole screen")
 expect(capturedApps(for: Call(app: .whatsapp, processObjectIDs: [8]), processes: []) == nil, "a call whose app vanished is not filmed, never the whole screen")
 
 expect(videoSize(width: 3024, height: 1964) == (1920, 1246), "FR-1: Retina display scaled to 1920 wide (\(videoSize(width: 3024, height: 1964)))")

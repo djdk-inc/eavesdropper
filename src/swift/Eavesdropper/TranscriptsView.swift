@@ -63,7 +63,7 @@ struct TranscriptsView: View {
                 ForEach(CallApp.lanes, id: \.self) { app in
                     let meetings = list.meetings.filter { $0.app == app }
                     if !meetings.isEmpty {
-                        Section(app == .manual ? "Start Listening" : app.rawValue) {
+                        Section(app.menuName) {
                             ForEach(meetings) { meeting in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {

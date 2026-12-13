@@ -13,39 +13,32 @@ func drawSpy(listening: Bool) {
     NSColor.black.setFill()
     let context = NSGraphicsContext.current
 
-    context?.saveGraphicsState()
-    let shrink = NSAffineTransform()
-    shrink.translateX(by: 9, yBy: 9)
-    shrink.scale(by: 0.88)
-    shrink.translateX(by: -9, yBy: -9)
-    shrink.concat()
+    NSBezierPath(ovalIn: NSRect(x: 2.4, y: 0.6, width: 13.2, height: 12.6)).fill()
 
-    let collar = NSBezierPath()
-    collar.move(to: NSPoint(x: 4.4, y: 0))
-    collar.line(to: NSPoint(x: 13.6, y: 0))
-    collar.line(to: NSPoint(x: 12.8, y: 2.8))
-    collar.line(to: NSPoint(x: 9, y: 1.0))
-    collar.line(to: NSPoint(x: 5.2, y: 2.8))
-    collar.close()
-    collar.fill()
-
-    NSBezierPath(ovalIn: NSRect(x: 4.0, y: 1.6, width: 10.0, height: 9.8)).fill()
-
-    NSBezierPath(roundedRect: NSRect(x: 2.6, y: 10.0, width: 12.8, height: 1.5), xRadius: 0.75, yRadius: 0.75).fill()
-    NSBezierPath(roundedRect: NSRect(x: 5.2, y: 10.6, width: 7.6, height: 4.6), xRadius: 2.0, yRadius: 2.0).fill()
+    NSBezierPath(roundedRect: NSRect(x: 5.0, y: 11.6, width: 8.0, height: 5.4), xRadius: 2.6, yRadius: 2.6).fill()
+    context?.compositingOperation = .clear
+    NSBezierPath(roundedRect: NSRect(x: 1.2, y: 10.4, width: 15.6, height: 3.0), xRadius: 1.5, yRadius: 1.5).fill()
+    context?.compositingOperation = .sourceOver
+    NSBezierPath(roundedRect: NSRect(x: 1.8, y: 11.0, width: 14.4, height: 1.8), xRadius: 0.9, yRadius: 0.9).fill()
 
     context?.compositingOperation = .clear
-    NSBezierPath(ovalIn: NSRect(x: 5.2, y: 4.4, width: 3.6, height: 4.2)).fill()
-    NSBezierPath(ovalIn: NSRect(x: 9.2, y: 4.4, width: 3.6, height: 4.2)).fill()
+    NSBezierPath(ovalIn: NSRect(x: 4.6, y: 3.9, width: 3.8, height: 4.4)).fill()
+    NSBezierPath(ovalIn: NSRect(x: 9.6, y: 3.9, width: 3.8, height: 4.4)).fill()
     context?.compositingOperation = .sourceOver
 
-    NSBezierPath(ovalIn: NSRect(x: 6.5, y: 5.0, width: 2.1, height: 2.5)).fill()
-    NSBezierPath(ovalIn: NSRect(x: 10.5, y: 5.0, width: 2.1, height: 2.5)).fill()
+    NSBezierPath(ovalIn: NSRect(x: 5.5, y: 4.2, width: 2.4, height: 3.0)).fill()
+    NSBezierPath(ovalIn: NSRect(x: 10.1, y: 4.2, width: 2.4, height: 3.0)).fill()
     context?.compositingOperation = .clear
-    NSBezierPath(ovalIn: NSRect(x: 7.5, y: 6.5, width: 0.7, height: 0.7)).fill()
-    NSBezierPath(ovalIn: NSRect(x: 11.5, y: 6.5, width: 0.7, height: 0.7)).fill()
+    NSBezierPath(ovalIn: NSRect(x: 6.6, y: 5.8, width: 0.9, height: 0.9)).fill()
+    NSBezierPath(ovalIn: NSRect(x: 11.2, y: 5.8, width: 0.9, height: 0.9)).fill()
+
+    let smile = NSBezierPath()
+    smile.move(to: NSPoint(x: 7.8, y: 2.9))
+    smile.curve(to: NSPoint(x: 10.2, y: 2.9), controlPoint1: NSPoint(x: 8.4, y: 2.0), controlPoint2: NSPoint(x: 9.6, y: 2.0))
+    smile.lineWidth = 0.8
+    smile.lineCapStyle = .round
+    smile.stroke()
     context?.compositingOperation = .sourceOver
-    context?.restoreGraphicsState()
 
     if listening {
         context?.compositingOperation = .clear

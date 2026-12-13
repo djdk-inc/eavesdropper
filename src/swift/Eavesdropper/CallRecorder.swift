@@ -156,7 +156,7 @@ final class CallRecorder {
     private var ioProcID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "eavesdropper.call-audio")
 
-    init(call: Call, folder: URL, video: [String]? = nil, voiceProcessing: Bool? = nil) throws {
+    init(call: Call, folder: URL, video: [String]? = nil, audio: Bool = true, voiceProcessing: Bool? = nil) throws {
         let voiceProcessing = voiceProcessing ?? (call.app == .whatsapp)
         self.folder = folder
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -171,6 +171,7 @@ final class CallRecorder {
                 }
             }
         }
+        guard audio else { return }
         if voiceProcessing {
             do { micHelper = try MicHelper(folder: folder, origin: origin) } catch { log("mic not recorded: \(error)") }
         }

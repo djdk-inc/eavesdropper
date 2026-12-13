@@ -13,15 +13,15 @@ Every second, Eavesdropper asks macOS which apps use the mic or speakers.
 
 ## 2. Lanes
 
-Menu bar spy → Lanes: per lane, Record Calls and Record Video.
+Menu bar icon → Lanes (Local, Zoom, Google Meet, WhatsApp): per lane, Record Calls and Record Video.
 
 | Lane | Record Calls | Record Video |
 |---|---|---|
 | Zoom, Google Meet | on | off |
 | WhatsApp | on | on |
-| Start Listening | when asked | off |
+| Local | on, when asked | off |
 
-Every recorded lane is transcribed and summarized. Record Calls off ignores the lane; off mid-call ends the recording ~3 s later. Only switches the user changed are stored (`lane.<app>.record|video`).
+Every recorded lane is transcribed and summarized. Record Calls off ignores the lane (for Local, it records video only); off mid-call ends the recording ~3 s later. Only switches the user changed are stored (`lane.<app>.record|video`).
 
 ## 3. Recording
 
@@ -33,7 +33,7 @@ Every recorded lane is transcribed and summarized. Record Calls off ignores the 
 
 With Record Video on: ScreenCaptureKit, 15 fps, up to 1920 px wide, HEVC.
 
-- Only the call app's windows (the browser's for web calls), on the display showing most of them at the start. Start Listening films the whole screen except Eavesdropper.
+- Only the call app's windows (the browser's for web calls), on the display showing most of them at the start. Local films the whole screen except Eavesdropper.
 - Written as `screen.mov` in 10 s fragments; a crash keeps all but the last. After the call, picture and both sides of sound merge into `video.mov`, one audio track per side.
 - macOS shows its screen-recording indicator and periodically asks to confirm.
 
@@ -48,9 +48,9 @@ With Record Video on: ScreenCaptureKit, 15 fps, up to 1920 px wide, HEVC.
 - Titled after the invite matched by Meet code or Zoom ID (for a recurring invite, the occurrence on the call's day), else an event happening now (never all-day). The meeting copies its time, organizer, attendees, location, description and link.
 - WhatsApp takes an invite only if it mentions WhatsApp, else "WhatsApp call – <time>". If the calendar can't be read, the title is the start time.
 
-## 7. Start Listening
+## 7. Start Recording
 
-Spy → Start Listening (⌘L) records your mic and everything the Mac plays until **Stop Listening**, pausing call detection. Titled after an invite happening now, else "Manual recording – <time>", and finished like a call.
+Menu → Start Recording (⌘L) records what the Local lane has on (Record Calls: your mic and everything the Mac plays; Record Video: the whole screen) until **Stop Recording**, pausing call detection. With both off it is disabled. Titled after an invite happening now, else "Manual recording – <time>", and finished like a call.
 
 ## 8. Notes
 
@@ -66,7 +66,7 @@ Quitting, updating or logging out mid-call saves the meeting; the next launch fi
 
 ## 11. Transcripts window
 
-Spy → Show Transcripts (a dot on the spy means recording). Meetings grouped by lane, newest first. A page shows details, notes and the transcript; with video, also **Play Video** and **Show Files**.
+Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first. A page shows details, notes and the transcript; with video, also **Play Video** and **Show Files**.
 
 ## 12. Privacy and permissions
 
@@ -92,9 +92,9 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
 - **Why:** David has WhatsApp voice and video calls as well as Zoom and Meet, and wants them captured with no button to press.
 - **Acceptance:**
   - A WhatsApp call in the Mac app (mic and speakers in use at once) is detected and recorded like a Zoom or Meet call; a voice note, which uses only one of them, is not.
-  - Each lane (Zoom, Google Meet, WhatsApp, Start Listening) has its own switches in the menu bar menu: Record Calls and Record Video. Turning a lane's Record Calls off stops its calls being recorded.
-  - Defaults: every lane records, transcribes and summarizes. Zoom and Meet record sound only (Record Video off); WhatsApp records sound and video (video on); Start Listening records sound only.
-  - With video on, the call app's windows (the browser's for Meet or browser Zoom; the whole screen for Start Listening, minus Eavesdropper) are filmed with ScreenCaptureKit while the call lasts.
+  - Each lane (Local, Zoom, Google Meet, WhatsApp) has its own switches in the menu bar menu: Record Calls and Record Video. Turning a lane's Record Calls off stops its calls being recorded.
+  - Defaults: every lane records, transcribes and summarizes. Zoom and Meet record sound only (Record Video off); WhatsApp records sound and video (video on); Local records sound only.
+  - With video on, the call app's windows (the browser's for Meet or browser Zoom; the whole screen for Local, minus Eavesdropper) are filmed with ScreenCaptureKit while the call lasts.
   - After the call the meeting folder holds `video.mov`: the picture with both sides of the sound (your mic and the call), lined up; plus `mic.m4a` and `call.m4a` as before.
   - A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.
   - The Transcripts window lists meetings grouped by lane, and a meeting with video has Play Video and Show Files buttons.

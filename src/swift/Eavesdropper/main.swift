@@ -330,7 +330,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recorder: CallRecorder?
     private var meeting: Meeting?
     private var manual = false
-    private let listenItem = NSMenuItem(title: "Start Listening", action: #selector(toggleListening), keyEquivalent: "l")
+    private let listenItem = NSMenuItem(title: "Start Recording", action: #selector(toggleListening), keyEquivalent: "l")
     private var terminationSignals: [DispatchSourceSignal] = []
     private var laneItems: [(app: CallApp, menu: NSMenuItem, record: NSMenuItem, video: NSMenuItem)] = []
 
@@ -342,21 +342,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(.sectionHeader(title: "Lanes"))
         for app in CallApp.lanes {
-            let item = NSMenuItem(title: app.rawValue, action: nil, keyEquivalent: "")
+            let item = NSMenuItem(title: app.menuName, action: nil, keyEquivalent: "")
             let submenu = NSMenu()
             submenu.autoenablesItems = false
             let record = NSMenuItem(title: "Record Calls", action: #selector(toggleLane(_:)), keyEquivalent: "")
             record.representedObject = laneKey(app, .record)
-            let video = NSMenuItem(title: app == .manual ? "Record Video When Listening" : "Record Video", action: #selector(toggleLane(_:)), keyEquivalent: "")
+            let video = NSMenuItem(title: "Record Video", action: #selector(toggleLane(_:)), keyEquivalent: "")
             video.representedObject = laneKey(app, .video)
-            if app != .manual { submenu.addItem(record) }
+            submenu.addItem(record)
             submenu.addItem(video)
             item.submenu = submenu
             menu.addItem(item)
             laneItems.append((app, item, record, video))
         }
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Show Transcripts", action: #selector(showTranscripts), keyEquivalent: "t"))
+        menu.addItem(NSMenuItem(title: "Show Recordings", action: #selector(showTranscripts), keyEquivalent: "t"))
         menu.addItem(.separator())
         let version = NSMenuItem(title: "Eavesdropper \(versionDescription)", action: nil, keyEquivalent: "")
         version.isEnabled = false
@@ -408,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         save(new)
         log("\(call.app.rawValue) call started → \(store.folder(for: id).path)")
         do {
-            recorder = try CallRecorder(call: call, folder: store.folder(for: id), video: filmedApps(for: call))
+            recorder = try CallRecorder(call: call, folder: store.folder(for: id), video: filmedApps(for: call), audio: lane(call.app).record)
         } catch {
             log("could not start recording: \(error)")
         }
@@ -448,7 +448,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             end()
             manual = false
             debouncer = CallDebouncer(startAfter: 4, stopAfter: 3)
-        } else if meeting == nil {
+        } else if meeting == nil, lane(.manual).record || lane(.manual).video {
             manual = true
             start(Call(app: .manual, processObjectIDs: []))
         }
@@ -477,7 +477,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func render() {
         if let meeting {
             statusItem.button?.image = spyIcon(listening: true)
-            statusLine.title = "Listening: \(meeting.title)"
+            statusLine.title = "Recording: \(meeting.title)"
         } else {
             statusItem.button?.image = spyIcon(listening: false)
             statusLine.title = "Waiting for a call"
@@ -486,12 +486,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let settings = lane(entry.app)
             entry.record.state = settings.record ? .on : .off
             entry.video.state = settings.video ? .on : .off
-            entry.video.isEnabled = settings.record
-            let what = !settings.record ? "off" : settings.video ? "sound and video" : "sound only"
-            entry.menu.title = "\(entry.app == .manual ? "Start Listening" : entry.app.rawValue): \(what)"
+            entry.video.isEnabled = entry.app == .manual || settings.record
         }
-        listenItem.title = manual ? "Stop Listening" : "Start Listening"
-        listenItem.isEnabled = manual || meeting == nil
+        let local = lane(.manual)
+        listenItem.title = manual ? "Stop Recording" : "Start Recording"
+        listenItem.isEnabled = manual || (meeting == nil && (local.record || local.video))
     }
 
     @objc private func showTranscripts() {

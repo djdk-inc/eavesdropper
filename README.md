@@ -12,8 +12,8 @@ Needs macOS 26 on Apple Silicon, Apple Intelligence for notes, the Xcode Command
 
 ## Use
 
-- Join a call: the menu bar spy gets a dot while it records. When the call ends, the meeting is transcribed, summarized and copied to Google Drive.
-- **Show Transcripts** lists every meeting. **Lanes** turns recording and filming on or off per app. **Start Listening** records anything the Mac plays.
+- Join a call: the menu bar icon gets a dot while it records. When the call ends, the meeting is transcribed, summarized and copied to Google Drive.
+- **Show Recordings** lists every meeting. **Lanes** turns recording and filming on or off per app. **Start Recording** records anything the Mac plays, as the Local lane is set.
 - The recorder has no network access; only the calendar helper goes online, for invite titles.
 
 Behavior: [PRODUCT.md](PRODUCT.md). Building and testing: [AGENTS.md](AGENTS.md). Credits: diarization by [FluidAudio](https://github.com/FluidInference/FluidAudio) (Apache-2.0) and Fluid Inference's Core ML conversion of [pyannote/speaker-diarization-community-1](https://huggingface.co/pyannote/speaker-diarization-community-1) (CC-BY-4.0).
