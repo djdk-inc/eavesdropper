@@ -56,6 +56,14 @@ final class MeetingList: ObservableObject {
 
 struct TranscriptsView: View {
     @ObservedObject var list: MeetingList
+    @State private var expanded: Set<CallApp> = []
+
+    private func binding(_ app: CallApp) -> Binding<Bool> {
+        Binding(
+            get: { expanded.contains(app) },
+            set: { if $0 { expanded.insert(app) } else { expanded.remove(app) } }
+        )
+    }
 
     var body: some View {
         NavigationSplitView {
@@ -63,7 +71,7 @@ struct TranscriptsView: View {
                 ForEach(CallApp.lanes, id: \.self) { app in
                     let meetings = list.meetings.filter { $0.app == app }
                     if !meetings.isEmpty {
-                        Section(app.menuName) {
+                        Section(app.menuName, isExpanded: binding(app)) {
                             ForEach(meetings) { meeting in
                                 HStack {
                                     VStack(alignment: .leading, spacing: 2) {
@@ -198,6 +206,7 @@ struct MeetingDetail: View {
 
     @ViewBuilder
     private var transcript: some View {
+        Text("Transcript").font(.headline)
         switch meeting.status {
         case .recording: Text("Recording…").foregroundStyle(.secondary)
         case .transcribing: Text("Transcribing…").foregroundStyle(.secondary)

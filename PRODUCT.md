@@ -66,7 +66,7 @@ Quitting, updating or logging out mid-call saves the meeting; the next launch fi
 
 ## 11. Transcripts window
 
-Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first. A page shows details, notes and the transcript; with video, also **Play Video** and **Show Files**.
+Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first; each lane starts collapsed. A page shows details, Summary and Transcript; with video, also **Play Video** and **Show Files**.
 
 ## 12. Privacy and permissions
 
@@ -98,6 +98,7 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - After the call the meeting folder holds `video.mov`: the picture with both sides of the sound (your mic and the call), lined up; plus `mic.m4a` and `call.m4a` as before.
   - A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.
   - The Transcripts window lists meetings grouped by lane, and a meeting with video has Play Video and Show Files buttons.
+  - Each lane in the Transcripts window's list collapses and opens, and starts collapsed; the page's raw transcript sits under a "Transcript" heading, like "Summary".
   - A WhatsApp call takes its title from a calendar invite only when the invite mentions WhatsApp; otherwise "WhatsApp call – <time>".
 - **Status:** in progress: offline checks pass; the live lines wait on `uv run python tests/e2e/fr1.py --whatsapp --meet --window-ok` against the installed app.
 - **Source:** David, 2026-12-06.
