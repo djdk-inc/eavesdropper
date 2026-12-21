@@ -130,3 +130,13 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 - Prompting with a mixed-language sample (`EavesdropperWhisperPrompt`, from `pyproject.toml`) keeps English words in Latin letters; without it Whisper omits them or writes Hangul phonetics. Words outside the prompt's style can still be lost.
 - 6 threads (performance cores minus 2): more made it slower.
 - Compiled at `-O3` in debug builds too: at `-O1` ggml ran 10 times slower.
+
+## Whisper on Metal, in a child process (2026-12-21)
+
+`Whisper.swift`, `Transcriber.swift`, `Chunks.swift`, `scripts/swift.py`
+
+- Metal (embedded shader, compiled on first use, ~8 s) took 90 s of audio from 78 s to 6 s. whisper.cpp's Objective-C files must compile without ARC: they manage memory by hand.
+- Releasing the model in-process left 215 MB resident (Metal and CoreML runtimes keep caches), against 15 MB idle. Each track's transcription and diarization now runs in a child `--transcribe --json`, one after the other, and exits. The menu app peaks at ~38 MB while recording and returns to ~24 MB.
+- The mixed-language prompt applies only to windows detected as Korean. On English audio it dropped whole sentences and wrote Korean lines (live test: 50% of words heard).
+- Line starts use DTW token timestamps, which need flash attention off (2.5× slower on this audio). Without them a window that began in room noise put a line 8.7 s early; whisper.cpp's cheaper timestamps also lost a repeated line. Slower in the background beats a transcript that misorders the two sides.
+- Loops (a line of 8+ characters repeated 3+ times in a track), sound-effect tags and segments under 0.35 mean token probability (0.6 for re-decoded gaps) are dropped.

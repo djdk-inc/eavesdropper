@@ -37,9 +37,9 @@ func transcribeMeeting(_ meeting: Meeting) async -> Meeting {
     var meeting = meeting
     let folder = store.folder(for: meeting.id)
     do {
-        async let you = transcribe(recordingFile(folder, "mic"), speaker: "You")
-        async let others = transcribeCall(recordingFile(folder, "call"))
-        meeting.transcript = mergeTranscripts(you: try await you, others: try await others)
+        let you = try await transcribeIsolated(recordingFile(folder, "mic"), speaker: "You", speakers: false)
+        let others = try await transcribeIsolated(recordingFile(folder, "call"), speaker: "Others", speakers: true)
+        meeting.transcript = mergeTranscripts(you: you, others: others)
         meeting.status = .done
         for side in ["mic", "call"] {
             do { try compressRecording(folder, side) } catch { log("kept \(side).caf uncompressed: \(error)") }
@@ -168,8 +168,13 @@ if let path = argument("--transcribe") {
                 print("file not found: \(file.path)")
                 return 1
             }
-            let lines = args.contains("--speakers") ? try await transcribeCall(file) : try await transcribe(file, speaker: "Speaker")
-            print(transcriptText(lines))
+            let label = argument("--as") ?? "Speaker"
+            let lines = args.contains("--speakers") ? try await transcribeCall(file) : try await transcribe(file, speaker: label)
+            if args.contains("--json") {
+                print("EAVESDROPPER_JSON " + String(decoding: try JSONEncoder().encode(lines), as: UTF8.self))
+            } else {
+                print(transcriptText(lines))
+            }
             return 0
         } catch {
             print("transcription failed: \(error)")
@@ -232,6 +237,23 @@ if let wanted = argument("--finish") {
         guard let meeting = findMeeting(wanted) else { print("no meeting \(wanted)"); return 1 }
         await finishMeeting(meeting.id)
         print("finished \(meeting.id)\(store.load(meeting.id)?.drivePath.map { " → \($0)" } ?? "")")
+        return 0
+    }
+}
+
+if let wanted = argument("--retranscribe") {
+    runAsync {
+        guard let meeting = findMeeting(wanted) else { print("no meeting \(wanted)"); return 1 }
+        let result = await transcribeMeeting(meeting)
+        guard result.status == .done else { print("failed: \(result.error ?? "unknown")"); return 1 }
+        try? store.update(meeting.id) {
+            $0.transcript = result.transcript
+            $0.summary = nil
+            $0.status = .done
+            $0.error = nil
+        }
+        await finishMeeting(meeting.id)
+        print("retranscribed \(meeting.id): \(result.transcript.count) lines")
         return 0
     }
 }
