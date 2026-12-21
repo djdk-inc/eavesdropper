@@ -75,3 +75,9 @@ public func uncovered(_ chunks: [SpeechChunk], by lines: [TranscriptLine], minSe
         return covered < (to - from) * share
     }
 }
+
+public func dropLoops(_ lines: [TranscriptLine], minLength: Int = 8, repeats: Int = 3) -> [TranscriptLine] {
+    var seen = [String: Int]()
+    for line in lines where line.text.count >= minLength { seen[line.text, default: 0] += 1 }
+    return lines.filter { line in line.text.count < minLength || seen[line.text, default: 0] < repeats }
+}

@@ -186,7 +186,16 @@ def command(module: Module, config: Config, out: Path) -> list[str]:
     if any(dep.kind in ("c++", "native") for dep in deps):
         links.append("-lc++")
     if any(dep.kind == "native" for dep in deps):
-        links += ["-framework", "Accelerate"]
+        links += [
+            "-framework",
+            "Accelerate",
+            "-framework",
+            "Metal",
+            "-framework",
+            "Foundation",
+            "-framework",
+            "MetalKit",
+        ]
     return [*base, "-L", str(out), *links, *files, "-o", str(out / module.name)]
 
 
@@ -218,6 +227,8 @@ def native_commands(config: Config, out: Path) -> list[list[str]]:
         "-mcpu=apple-m1",
         "-w",
         "-DGGML_USE_CPU",
+        "-DGGML_USE_METAL",
+        "-DGGML_METAL_EMBED_LIBRARY=1",
         "-DGGML_USE_ACCELERATE",
         "-DGGML_USE_CPU_REPACK",
         "-DACCELERATE_NEW_LAPACK",
@@ -239,7 +250,11 @@ def native_commands(config: Config, out: Path) -> list[list[str]]:
     ]
     commands: list[list[str]] = []
     for source in spec["sources"]:
-        language = ["clang", "-std=gnu11"] if source.endswith(".c") else ["clang++", "-std=gnu++17"]
+        language = {
+            ".c": ["clang", "-std=gnu11"],
+            ".m": ["clang", "-std=gnu11", "-fno-objc-arc", "-x", "objective-c"],
+            ".s": ["clang", "-x", "assembler"],
+        }.get(Path(source).suffix, ["clang++", "-std=gnu++17"])
         commands.append([*language, *common, "-c", str(root / source), "-o", str(object_name(source, out))])
     return commands
 

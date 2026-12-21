@@ -60,7 +60,7 @@ actor WhisperEngine {
     private func load(_ model: URL) throws -> OpaquePointer {
         if let context { return context }
         var params = whisper_context_default_params()
-        params.use_gpu = false
+        params.use_gpu = true
         guard let loaded = whisper_init_from_file_with_params(model.path, params) else {
             throw NSError(domain: "Whisper", code: 1, userInfo: [NSLocalizedDescriptionKey: "cannot load \(model.lastPathComponent)"])
         }
@@ -80,12 +80,23 @@ actor WhisperEngine {
         }
         for chunk in uncovered(chunks, by: lines) {
             let piece = Array(samples[chunk.start..<chunk.end])
-            lines += try decode(ctx, piece, offset: Double(chunk.start) / whisperRate, speaker: speaker, prompt: prompt)
+            lines += try decode(ctx, piece, offset: Double(chunk.start) / whisperRate, speaker: speaker, prompt: prompt, minConfidence: 0.6)
         }
-        return lines.sorted { $0.start < $1.start }
+        return dropLoops(lines.sorted { $0.start < $1.start })
     }
 
-    private func decode(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String) throws -> [TranscriptLine] {
+    private func confidence(_ ctx: OpaquePointer, _ segment: Int32) -> Float {
+        let eot = whisper_token_eot(ctx)
+        var total: Float = 0
+        var count: Float = 0
+        for token in 0..<whisper_full_n_tokens(ctx, segment) where whisper_full_get_token_id(ctx, segment, token) < eot {
+            total += whisper_full_get_token_p(ctx, segment, token)
+            count += 1
+        }
+        return count > 0 ? total / count : 0
+    }
+
+    private func decode(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float = 0.35) throws -> [TranscriptLine] {
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         params.n_threads = whisperThreads()
         params.print_progress = false
@@ -111,7 +122,7 @@ actor WhisperEngine {
         for index in 0..<whisper_full_n_segments(ctx) {
             guard whisper_full_get_segment_no_speech_prob(ctx, index) < 0.6, let raw = whisper_full_get_segment_text(ctx, index) else { continue }
             let text = String(cString: raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty { continue }
+            if text.isEmpty || confidence(ctx, index) < minConfidence { continue }
             let start = offset + Double(whisper_full_get_segment_t0(ctx, index)) / 100
             let end = offset + Double(whisper_full_get_segment_t1(ctx, index)) / 100
             lines.append(TranscriptLine(start: start, end: end, speaker: speaker, text: text))

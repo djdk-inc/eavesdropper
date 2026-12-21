@@ -137,7 +137,8 @@ def unpack_whisper() -> Path:
         for member in archive.getmembers():
             name = member.name.split("/", 1)[-1]
             cpu_header = name.startswith("ggml/src/ggml-cpu/") and name.endswith((".h", ".hpp"))
-            keep = name in wanted or name in internal or cpu_header
+            metal = name.startswith("ggml/src/ggml-metal/") and name.endswith((".h", ".metal"))
+            keep = name in wanted or name in internal or cpu_header or metal
             source = archive.extractfile(member) if member.isfile() and keep else None
             if source is not None:
                 (WHISPER / name).parent.mkdir(parents=True, exist_ok=True)
@@ -148,5 +149,21 @@ def unpack_whisper() -> Path:
         if WHISPER / header != include / Path(header).name:
             shutil.copyfile(WHISPER / header, include / Path(header).name)
     (include / "module.modulemap").write_text('module CWhisper {\n    header "whisper.h"\n    export *\n}\n')
+    embed_metal()
     stamp.write_text(key)
     return WHISPER
+
+
+def embed_metal() -> None:
+    common = (WHISPER / "ggml/src/ggml-common.h").read_text()
+    impl = (WHISPER / "ggml/src/ggml-metal/ggml-metal-impl.h").read_text()
+    source = (WHISPER / "ggml/src/ggml-metal/ggml-metal.metal").read_text()
+    merged = source.replace("__embed_ggml-common.h__\n", common + "\n", 1)
+    merged = merged.replace('#include "ggml-metal-impl.h"\n', impl + "\n", 1)
+    embedded = WHISPER / "ggml-metal-embed.metal"
+    embedded.write_text(merged)
+    assembly = (
+        ".section __DATA,__ggml_metallib\n.globl _ggml_metallib_start\n_ggml_metallib_start:\n"
+        f'.incbin "{embedded}"\n.globl _ggml_metallib_end\n_ggml_metallib_end:\n'
+    )
+    (WHISPER / "ggml-metal-embed.s").write_text(assembly)

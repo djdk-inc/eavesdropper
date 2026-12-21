@@ -236,6 +236,23 @@ if let wanted = argument("--finish") {
     }
 }
 
+if let wanted = argument("--retranscribe") {
+    runAsync {
+        guard let meeting = findMeeting(wanted) else { print("no meeting \(wanted)"); return 1 }
+        let result = await transcribeMeeting(meeting)
+        guard result.status == .done else { print("failed: \(result.error ?? "unknown")"); return 1 }
+        try? store.update(meeting.id) {
+            $0.transcript = result.transcript
+            $0.summary = nil
+            $0.status = .done
+            $0.error = nil
+        }
+        await finishMeeting(meeting.id)
+        print("retranscribed \(meeting.id): \(result.transcript.count) lines")
+        return 0
+    }
+}
+
 if let wanted = argument("--delete") {
     guard let meeting = store.load(wanted) else { print("no meeting \(wanted)"); exit(1) }
     var failed = false
