@@ -120,6 +120,7 @@ def assemble(out: Path, app: Path, identity: str) -> None:
         folder.mkdir(parents=True)
     shutil.copy2(out / "Eavesdropper", app / "Contents/MacOS/Eavesdropper")
     inputs.models(app / "Contents/Resources/DiarizerModels")
+    inputs.whisper_model(app / "Contents/Resources/WhisperModel")
     shutil.copy2(out / "EavesdropperCalendar", helper / "Contents/MacOS/EavesdropperCalendar")
     (app / "Contents/Info.plist").write_bytes(info_plist("recorder", stamped))
     (helper / "Contents/Info.plist").write_bytes(info_plist("calendar", stamped))
@@ -152,6 +153,12 @@ def models_match(folder: Path) -> bool:
     return all((folder / name).is_file() and inputs.sha256(folder / name) == pin for name, pin in pins.items())
 
 
+def whisper_model_matches(folder: Path) -> bool:
+    spec = swift.settings()["whisper"]["model"]
+    path = folder / Path(spec["url"]).name
+    return path.is_file() and inputs.sha256(path) == spec["sha256"]
+
+
 def verify_app(app: Path) -> None:
     if not app.is_dir():
         raise typer.Exit(fail(f"no app at {app}: run ./build.sh build"))
@@ -166,6 +173,7 @@ def verify_app(app: Path) -> None:
         not in entitlements(app / HELPER),
         "recorder cannot reach the network": succeeds(binary, "--network-selftest"),
         "diarizer models match their pins": models_match(app / "Contents/Resources/DiarizerModels"),
+        "whisper model matches its pin": whisper_model_matches(app / "Contents/Resources/WhisperModel"),
         "version matches pyproject.toml": f"Eavesdropper {version()} " in run([str(binary), "--version"]).stdout,
     }
     for name, ok in checks.items():
