@@ -108,3 +108,15 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 - Start Listening became the Local lane (first in Lanes) with the same Record Calls and Record Video switches; Start Recording honors both, so video-only works. `CallRecorder(audio:)` skips mic and call capture when Record Calls is off.
 - The Drive folder for Local stays `Start Listening` so earlier recordings keep one folder.
 - The icon is drawn for 18 pt at 2x and checked at real pixel size: details drawn at 16x zoom (eyes, smile) blurred in the menu bar, so shapes are bold and few.
+
+## Collapsed lanes, Transcript heading, version first (2026-12-20)
+
+`TranscriptsView.swift`, `main.swift`
+
+- Recording lists grow fast, so each lane in the sidebar starts collapsed (state is per window). The transcript gets a `Transcript` heading like `Summary`. The version is the menu's first line: David's convention for every menu.
+
+## FR-1 marked done on real calls (2026-12-20)
+
+`PRODUCT.md`
+
+- David set FR-1 to `done` from his own WhatsApp recordings (`video.mov` plus both sound sides) instead of waiting on `tests/e2e/fr1.py`. The script's live lines (a Meet call, a crash mid-call) are unchecked.

@@ -4,6 +4,7 @@ import SwiftUI
 
 @MainActor
 final class MeetingList: ObservableObject {
+    @Published var expanded = Set<String>()
     @Published var meetings: [Meeting] = []
     @Published var selection: Meeting.ID?
     @Published var copied: Meeting.ID?
@@ -54,6 +55,48 @@ final class MeetingList: ObservableObject {
     }
 }
 
+struct LaneSection: View {
+    let app: CallApp
+    @ObservedObject var list: MeetingList
+
+    private var isOpen: Binding<Bool> {
+        Binding(
+            get: { list.expanded.contains(app.menuName) },
+            set: { if $0 { list.expanded.insert(app.menuName) } else { list.expanded.remove(app.menuName) } }
+        )
+    }
+
+    var body: some View {
+        let meetings = list.meetings.filter { $0.app == app }
+        if !meetings.isEmpty {
+            Section(app.menuName, isExpanded: isOpen) {
+                ForEach(meetings) { meeting in
+                    MeetingRow(meeting: meeting, hasVideo: list.video(of: meeting) != nil).tag(meeting.id)
+                }
+            }
+        }
+    }
+}
+
+struct MeetingRow: View {
+    let meeting: Meeting
+    let hasVideo: Bool
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(meeting.title).lineLimit(1)
+                Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if hasVideo {
+                Spacer()
+                Image(systemName: "video").foregroundStyle(.secondary).help("Has video")
+            }
+        }
+    }
+}
+
 struct TranscriptsView: View {
     @ObservedObject var list: MeetingList
 
@@ -61,25 +104,7 @@ struct TranscriptsView: View {
         NavigationSplitView {
             List(selection: $list.selection) {
                 ForEach(CallApp.lanes, id: \.self) { app in
-                    let meetings = list.meetings.filter { $0.app == app }
-                    if !meetings.isEmpty {
-                        Section(app.menuName) {
-                            ForEach(meetings) { meeting in
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(meeting.title).lineLimit(1)
-                                        Text(meeting.startedAt.formatted(date: .abbreviated, time: .shortened))
-                                            .font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    if list.video(of: meeting) != nil {
-                                        Spacer()
-                                        Image(systemName: "video").foregroundStyle(.secondary).help("Has video")
-                                    }
-                                }
-                                .tag(meeting.id)
-                            }
-                        }
-                    }
+                    LaneSection(app: app, list: list)
                 }
             }
             .navigationSplitViewColumnWidth(min: 220, ideal: 260)
@@ -198,6 +223,7 @@ struct MeetingDetail: View {
 
     @ViewBuilder
     private var transcript: some View {
+        Text("Transcript").font(.headline)
         switch meeting.status {
         case .recording: Text("Recording…").foregroundStyle(.secondary)
         case .transcribing: Text("Transcribing…").foregroundStyle(.secondary)

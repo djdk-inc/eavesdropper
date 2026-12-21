@@ -337,6 +337,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
         let menu = NSMenu()
         menu.autoenablesItems = false
+        let version = NSMenuItem(title: "Eavesdropper \(versionDescription)", action: nil, keyEquivalent: "")
+        version.isEnabled = false
+        menu.addItem(version)
+        menu.addItem(.separator())
         menu.addItem(statusLine)
         menu.addItem(listenItem)
         menu.addItem(.separator())
@@ -358,9 +362,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         menu.addItem(NSMenuItem(title: "Show Recordings", action: #selector(showTranscripts), keyEquivalent: "t"))
         menu.addItem(.separator())
-        let version = NSMenuItem(title: "Eavesdropper \(versionDescription)", action: nil, keyEquivalent: "")
-        version.isEnabled = false
-        menu.addItem(version)
         menu.addItem(NSMenuItem(title: "Quit Eavesdropper", action: #selector(quit), keyEquivalent: "q"))
         statusItem.menu = menu
         render()

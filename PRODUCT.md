@@ -13,7 +13,7 @@ Every second, Eavesdropper asks macOS which apps use the mic or speakers.
 
 ## 2. Lanes
 
-Menu bar icon → Lanes (Local, Zoom, Google Meet, WhatsApp): per lane, Record Calls and Record Video.
+The menu bar menu opens with the version (greyed out), then the status line. Menu bar icon → Lanes (Local, Zoom, Google Meet, WhatsApp): per lane, Record Calls and Record Video.
 
 | Lane | Record Calls | Record Video |
 |---|---|---|
@@ -66,7 +66,7 @@ Quitting, updating or logging out mid-call saves the meeting; the next launch fi
 
 ## 11. Transcripts window
 
-Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first. A page shows details, notes and the transcript; with video, also **Play Video** and **Show Files**.
+Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first; each lane starts collapsed. A page shows details, a Summary and a Transcript section; with video, also **Play Video** and **Show Files**.
 
 ## 12. Privacy and permissions
 
@@ -99,5 +99,18 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - A crash or forced quit mid-call keeps the video up to the last 10 s fragment, and the next launch still merges it.
   - The Transcripts window lists meetings grouped by lane, and a meeting with video has Play Video and Show Files buttons.
   - A WhatsApp call takes its title from a calendar invite only when the invite mentions WhatsApp; otherwise "WhatsApp call – <time>".
-- **Status:** in progress: offline checks pass; the live lines wait on `uv run python tests/e2e/fr1.py --whatsapp --meet --window-ok` against the installed app.
+- **Status:** done: offline checks pass, and David's real WhatsApp calls (2026-12-13, 2026-12-20) recorded with both sides of sound and `video.mov`. `tests/e2e/fr1.py` was not run.
 - **Source:** David, 2026-12-06.
+
+### FR-2: Gloss the non-target language in mixed transcripts
+
+- **Outcome:** In a transcript that mixes languages (Korean and English first), each word outside the target language shows its translation in the target language above it, like furigana.
+- **Why:** David speaks Korean and English in one sentence and wants to read a call in one language without losing the original words.
+- **Acceptance:**
+  - The target language defaults to English; Korean is selectable.
+  - Words not in the target language carry a small gloss above them in the Transcripts window.
+  - A word that cannot be translated on this Mac (no language pack) shows no gloss.
+  - Translation runs on this Mac only, with Apple's Translation framework.
+  - `notes.md`, the Drive copy and Copy Transcript stay plain text.
+- **Status:** proposed. Needs mixed-language transcription first.
+- **Source:** David, 2026-12-20.
