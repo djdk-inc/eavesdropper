@@ -11,6 +11,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 CACHE = Path.home() / "Library/Caches/Eavesdropper"
 FLUIDAUDIO = ROOT / ".build/fluidaudio"
+WHISPER = ROOT / ".build/whisper"
 
 
 class InputError(Exception):
@@ -101,3 +102,51 @@ def unpack_fluidaudio() -> Path:
             raise InputError(f"{patch.name} does not apply: {result.stdout.decode()}{result.stderr.decode()}")
     stamp.write_text(key)
     return FLUIDAUDIO / "Sources"
+
+
+def whisper_model(dest: Path) -> None:
+    spec = tool("eavesdropper")["whisper"]["model"]
+    dest.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(download(spec["url"], spec["sha256"]), dest / Path(spec["url"]).name)
+
+
+def whisper() -> Path:
+    WHISPER.parent.mkdir(parents=True, exist_ok=True)
+    with (WHISPER.parent / "whisper.lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        return unpack_whisper()
+
+
+def unpack_whisper() -> Path:
+    spec = tool("eavesdropper")["whisper"]
+    wanted = [*spec["headers"], *spec["sources"]]
+    key = hashlib.sha256(repr(sorted((k, repr(v)) for k, v in spec.items())).encode()).hexdigest()
+    stamp = WHISPER / ".stamp"
+    if stamp.is_file() and stamp.read_text() == key:
+        return WHISPER
+    shutil.rmtree(WHISPER, ignore_errors=True)
+    internal = {
+        "ggml/src/ggml-impl.h",
+        "ggml/src/ggml-common.h",
+        "ggml/src/ggml-backend-impl.h",
+        "ggml/src/ggml-quants.h",
+        "ggml/src/ggml-threading.h",
+        "src/whisper-arch.h",
+    }
+    with tarfile.open(download(spec["url"], spec["sha256"])) as archive:
+        for member in archive.getmembers():
+            name = member.name.split("/", 1)[-1]
+            cpu_header = name.startswith("ggml/src/ggml-cpu/") and name.endswith((".h", ".hpp"))
+            keep = name in wanted or name in internal or cpu_header
+            source = archive.extractfile(member) if member.isfile() and keep else None
+            if source is not None:
+                (WHISPER / name).parent.mkdir(parents=True, exist_ok=True)
+                (WHISPER / name).write_bytes(source.read())
+    include = WHISPER / "include"
+    include.mkdir(parents=True, exist_ok=True)
+    for header in spec["headers"]:
+        if WHISPER / header != include / Path(header).name:
+            shutil.copyfile(WHISPER / header, include / Path(header).name)
+    (include / "module.modulemap").write_text('module CWhisper {\n    header "whisper.h"\n    export *\n}\n')
+    stamp.write_text(key)
+    return WHISPER

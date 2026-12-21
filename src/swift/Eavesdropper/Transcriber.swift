@@ -2,7 +2,7 @@ import AVFoundation
 import EavesdropperCore
 import Speech
 
-func transcribe(_ file: URL, speaker: String) async throws -> [TranscriptLine] {
+func transcribeApple(_ file: URL, speaker: String) async throws -> [TranscriptLine] {
     guard FileManager.default.fileExists(atPath: file.path) else { return [] }
     let locale = await SpeechTranscriber.supportedLocale(equivalentTo: Locale.current) ?? Locale(identifier: "en-US")
     let transcriber = SpeechTranscriber(locale: locale, preset: .transcription)
@@ -27,4 +27,13 @@ func transcribe(_ file: URL, speaker: String) async throws -> [TranscriptLine] {
         await analyzer.cancelAndFinishNow()
     }
     return try await collect.value
+}
+
+func transcribe(_ file: URL, speaker: String) async throws -> [TranscriptLine] {
+    guard FileManager.default.fileExists(atPath: file.path) else { return [] }
+    guard let model = whisperModelURL() else {
+        log("whisper model missing; using Apple speech")
+        return try await transcribeApple(file, speaker: speaker)
+    }
+    return try await WhisperEngine.shared.transcribe(file, speaker: speaker, model: model)
 }

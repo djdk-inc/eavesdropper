@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from scripts.inputs import FLUIDAUDIO, ROOT, fluidaudio, tool
+from scripts.inputs import FLUIDAUDIO, ROOT, WHISPER, fluidaudio, tool, whisper
 
 VENDOR = (FLUIDAUDIO / "Sources").relative_to(ROOT)
 NOISE = "couldn't create cache file"
@@ -26,7 +26,7 @@ DEBUG_FLAGS = (
 PRUNE_AFTER_SECONDS = 14 * 24 * 3600
 PRUNE_EVERY_SECONDS = 24 * 3600
 Config = Literal["debug", "release"]
-Kind = Literal["c", "c++", "library", "executable"]
+Kind = Literal["c", "c++", "native", "library", "executable"]
 
 
 @dataclass(frozen=True)
@@ -49,7 +49,10 @@ MODULES = (
         ("FastClusterWrapper", "MachTaskSelfWrapper"),
         ("Diarizer",),
     ),
-    Module("Eavesdropper", "executable", Path("src/swift/Eavesdropper"), ("EavesdropperCore", "FluidAudio")),
+    Module("CWhisper", "native", WHISPER.relative_to(ROOT)),
+    Module(
+        "Eavesdropper", "executable", Path("src/swift/Eavesdropper"), ("EavesdropperCore", "FluidAudio", "CWhisper")
+    ),
     Module("EavesdropperCalendar", "executable", Path("src/swift/EavesdropperCalendar"), ("EavesdropperCore",)),
     Module("DetectorChecks", "executable", Path("tests/swift/DetectorChecks"), ("EavesdropperCore",)),
 )
@@ -117,6 +120,8 @@ def write_output_file_map(module: Module, out: Path) -> None:
 
 def command(module: Module, config: Config, out: Path) -> list[str]:
     target = f"arm64-apple-macos{settings()['macos']}"
+    if module.kind == "native":
+        return ["libtool", "-static", "-o", str(out / f"lib{module.name}.a"), *objects(module, out)]
     if module.kind in ("c", "c++"):
         compiler = "clang++" if module.kind == "c++" else "clang"
         optimize = "-O2" if config == "release" else "-O0"
@@ -138,7 +143,9 @@ def command(module: Module, config: Config, out: Path) -> list[str]:
         ["-O", "-wmo"] if config == "release" else [*DEBUG_FLAGS, "-output-file-map", str(file_map(module, out))]
     )
     deps = closure(module.deps)
-    includes = [arg for dep in deps if dep.kind in ("c", "c++") for arg in ("-I", str(ROOT / dep.path / "include"))]
+    includes = [
+        arg for dep in deps if dep.kind in ("c", "c++", "native") for arg in ("-I", str(ROOT / dep.path / "include"))
+    ]
     base = [
         "swiftc",
         "-target",
@@ -172,12 +179,14 @@ def command(module: Module, config: Config, out: Path) -> list[str]:
         ]
     links: list[str] = []
     for dep in deps:
-        if dep.kind == "library":
+        if dep.kind in ("library", "native"):
             links += [f"-l{dep.name}"]
         else:
             links += [str(out / f"{dep.name}.o")]
-    if any(dep.kind == "c++" for dep in deps):
+    if any(dep.kind in ("c++", "native") for dep in deps):
         links.append("-lc++")
+    if any(dep.kind == "native" for dep in deps):
+        links += ["-framework", "Accelerate"]
     return [*base, "-L", str(out), *links, *files, "-o", str(out / module.name)]
 
 
@@ -185,10 +194,60 @@ class BuildError(Exception):
     pass
 
 
+def object_name(source: str, out: Path) -> Path:
+    return out / "obj" / "CWhisper" / (source.replace("/", "_") + ".o")
+
+
+def objects(module: Module, out: Path) -> list[str]:
+    return [str(object_name(source, out)) for source in tool("eavesdropper")["whisper"]["sources"]]
+
+
+def run_native(cmd: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
+
+
+def native_commands(config: Config, out: Path) -> list[list[str]]:
+    target = f"arm64-apple-macos{settings()['macos']}"
+    spec = tool("eavesdropper")["whisper"]
+    root = ROOT / WHISPER.relative_to(ROOT)
+    common = [
+        "-target",
+        target,
+        "-O3",
+        "-DNDEBUG",
+        "-mcpu=apple-m1",
+        "-w",
+        "-DGGML_USE_CPU",
+        "-DGGML_USE_ACCELERATE",
+        "-DGGML_USE_CPU_REPACK",
+        "-DACCELERATE_NEW_LAPACK",
+        "-DACCELERATE_LAPACK_ILP64",
+        "-DGGML_SCHED_MAX_COPIES=4",
+        f'-DGGML_VERSION="{spec["ggml_version"]}"',
+        '-DGGML_COMMIT="pinned"',
+        f'-DWHISPER_VERSION="{spec["version"]}"',
+        "-D_DARWIN_C_SOURCE",
+        "-D_XOPEN_SOURCE=600",
+        "-I",
+        str(root / "ggml/src"),
+        "-I",
+        str(root / "ggml/src/ggml-cpu"),
+        "-I",
+        str(root / "include"),
+        "-I",
+        str(root / "src"),
+    ]
+    commands: list[list[str]] = []
+    for source in spec["sources"]:
+        language = ["clang", "-std=gnu11"] if source.endswith(".c") else ["clang++", "-std=gnu++17"]
+        commands.append([*language, *common, "-c", str(root / source), "-o", str(object_name(source, out))])
+    return commands
+
+
 def product(module: Module, out: Path) -> Path:
     if module.kind in ("c", "c++"):
         return out / f"{module.name}.o"
-    return out / (f"lib{module.name}.a" if module.kind == "library" else module.name)
+    return out / (f"lib{module.name}.a" if module.kind in ("library", "native") else module.name)
 
 
 @functools.cache
@@ -255,8 +314,11 @@ def module_cache_warm() -> bool:
 
 
 def compile_module(module: Module, config: Config, out: Path, extra: dict[str, str], deps: list[str]) -> str:
+    if module.kind == "native":
+        whisper()
     args = command(module, config, out)
-    key = fingerprint(module, args, extra, deps)
+    flags = [word for cmd in native_commands(config, out) for word in cmd] if module.kind == "native" else []
+    key = fingerprint(module, [*args, *flags], extra, deps)
     stamp = out / f"{module.name}.key"
     if product(module, out).exists() and stamp.is_file() and stamp.read_text() == key:
         return key
@@ -267,7 +329,15 @@ def compile_module(module: Module, config: Config, out: Path, extra: dict[str, s
         return key
     if config == "debug" and module.kind in ("library", "executable"):
         write_output_file_map(module, out)
-    result = subprocess.run(args, cwd=ROOT, env=environment(out, extra), capture_output=True, text=True, check=False)
+    env = environment(out, extra)
+    if module.kind == "native":
+        object_name(module.name, out).parent.mkdir(parents=True, exist_ok=True)
+        with ThreadPoolExecutor(max_workers=os.cpu_count() or 8) as pool:
+            compiled = list(pool.map(functools.partial(run_native, env=env), native_commands(config, out)))
+        failed = [item for item in compiled if item.returncode != 0]
+        if failed:
+            raise BuildError(f"{module.name}:\n{failed[0].stderr}")
+    result = subprocess.run(args, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     log = "\n".join(line for line in (result.stdout + result.stderr).splitlines() if NOISE not in line)
     if result.returncode != 0:
         raise BuildError(f"{module.name}:\n{log}")
@@ -283,8 +353,11 @@ def build(names: tuple[str, ...], config: Config, extra: dict[str, str] | None =
     if config == "debug":
         prune(out / "store")
     modules = closure(names)
-    if "FluidAudio" in (module.name for module in modules):
+    names_in = {module.name for module in modules}
+    if "FluidAudio" in names_in:
         fluidaudio()
+    if "CWhisper" in names_in:
+        whisper()
     with ThreadPoolExecutor(max_workers=len(modules)) as pool:
         futures: dict[str, Future[str]] = {}
         for module in modules:

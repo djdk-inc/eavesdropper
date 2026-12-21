@@ -39,7 +39,7 @@ With Record Video on: ScreenCaptureKit, 15 fps, up to 1920 px wide, HEVC.
 
 ## 5. Transcripts and speakers
 
-- Transcribed on-device after the call (SpeechTranscriber). Your mic is `You`; the call is split by voice into `Speaker 1`, `Speaker 2`, … (on-device diarization), or stays `Others` if that fails.
+- Transcribed on-device after the call with Whisper (`large-v3-turbo`, bundled in the app, no network). Speech is cut at pauses and packed into windows of up to 28 s; each window's language (Korean or English, or any other Whisper supports) is detected, then written in its own script: Hangul for Korean, Latin letters for English, including English words inside Korean sentences. Speech that comes back with no text is decoded again on its own. Roughly 0.4× real time on Apple silicon: a 10-minute call takes ~4 minutes per side. Without the bundled model it falls back to Apple's SpeechTranscriber (English only). Your mic is `You`; the call is split by voice into `Speaker 1`, `Speaker 2`, … (on-device diarization), or stays `Others` if that fails.
 - Labels are by voice, not name. Similar voices can merge: same-accent female voices often did in live tests. Without headphones, others' words can land under `You`.
 - **Copy Transcript** copies `[mm:ss] Speaker: text` lines (`[h:mm:ss]` past an hour).
 
@@ -113,7 +113,7 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - A Korean-only or English-only call transcribes as well as today.
   - Everything runs on this Mac with pinned, downloaded models; the recorder keeps no network entitlement.
   - Lines whose words the model is unsure of are flagged in the transcript.
-- **Status:** proposed. Prototyping with Whisper: splitting at pauses plus a mixed-language prompt recovers most English words, and some still drop.
+- **Status:** in progress: Whisper `large-v3-turbo` is bundled and decodes per-window language (`cbb4ec8`). Not yet checked on a real mixed call, and flagging unsure words is not built. English words outside the prompt's style can still be lost.
 - **Source:** David, 2026-12-20.
 
 ### FR-3: Gloss the non-target language in mixed transcripts
