@@ -81,3 +81,21 @@ public func dropLoops(_ lines: [TranscriptLine], minLength: Int = 8, repeats: In
     for line in lines where line.text.count >= minLength { seen[line.text, default: 0] += 1 }
     return lines.filter { line in line.text.count < minLength || seen[line.text, default: 0] < repeats }
 }
+
+public func snapToSpeech(_ lines: [TranscriptLine], chunks: [SpeechChunk]) -> [TranscriptLine] {
+    lines.map { line in
+        let end = line.end ?? line.start
+        let inside = chunks.filter { Double($0.end) / whisperRate > line.start && Double($0.start) / whisperRate < end }
+        guard let first = inside.first, let last = inside.last else { return line }
+        var snapped = line
+        snapped.start = max(line.start, Double(first.start) / whisperRate)
+        snapped.end = max(snapped.start, min(end, Double(last.end) / whisperRate))
+        return snapped
+    }
+}
+
+public func isSoundEffect(_ text: String) -> Bool {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let wrapped = [("*", "*"), ("[", "]"), ("(", ")"), ("♪", "♪")]
+    return wrapped.contains { trimmed.hasPrefix($0.0) && trimmed.hasSuffix($0.1) && trimmed.count > 2 }
+}

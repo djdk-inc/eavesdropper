@@ -61,6 +61,9 @@ actor WhisperEngine {
         if let context { return context }
         var params = whisper_context_default_params()
         params.use_gpu = true
+        params.flash_attn = false
+        params.dtw_token_timestamps = true
+        params.dtw_aheads_preset = WHISPER_AHEADS_LARGE_V3_TURBO
         guard let loaded = whisper_init_from_file_with_params(model.path, params) else {
             throw NSError(domain: "Whisper", code: 1, userInfo: [NSLocalizedDescriptionKey: "cannot load \(model.lastPathComponent)"])
         }
@@ -82,7 +85,18 @@ actor WhisperEngine {
             let piece = Array(samples[chunk.start..<chunk.end])
             lines += try decode(ctx, piece, offset: Double(chunk.start) / whisperRate, speaker: speaker, prompt: prompt, minConfidence: 0.6)
         }
-        return dropLoops(lines.sorted { $0.start < $1.start })
+        return dropLoops(snapToSpeech(lines, chunks: chunks).sorted { $0.start < $1.start })
+    }
+
+    private func spokenSpan(_ ctx: OpaquePointer, _ segment: Int32) -> (Int64, Int64) {
+        let from = whisper_full_get_segment_t0(ctx, segment), to = whisper_full_get_segment_t1(ctx, segment)
+        let eot = whisper_token_eot(ctx)
+        let times = (0..<whisper_full_n_tokens(ctx, segment)).compactMap { token -> (Int64, Int64)? in
+            let data = whisper_full_get_token_data(ctx, segment, token)
+            return data.id < eot ? (data.t_dtw >= 0 ? data.t_dtw : data.t0, data.t1) : nil
+        }
+        guard let first = times.first, let last = times.last else { return (from, to) }
+        return (min(max(first.0, from), to), max(min(last.1, to), min(max(first.0, from), to)))
     }
 
     private func confidence(_ ctx: OpaquePointer, _ segment: Int32) -> Float {
@@ -97,6 +111,13 @@ actor WhisperEngine {
     }
 
     private func decode(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float = 0.35) throws -> [TranscriptLine] {
+        let plain = try decodeOnce(ctx, piece, offset: offset, speaker: speaker, prompt: "", minConfidence: minConfidence)
+        guard plain.language == "ko", !prompt.isEmpty else { return plain.lines }
+        let prompted = try decodeOnce(ctx, piece, offset: offset, speaker: speaker, prompt: prompt, minConfidence: minConfidence)
+        return prompted.lines.isEmpty ? plain.lines : prompted.lines
+    }
+
+    private func decodeOnce(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float) throws -> (lines: [TranscriptLine], language: String) {
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         params.n_threads = whisperThreads()
         params.print_progress = false
@@ -108,6 +129,7 @@ actor WhisperEngine {
         params.single_segment = false
         params.no_speech_thold = 0.6
         params.suppress_blank = true
+        params.token_timestamps = true
         let status: Int32 = "auto".withCString { language in
             prompt.withCString { initial in
                 params.language = language
@@ -122,11 +144,12 @@ actor WhisperEngine {
         for index in 0..<whisper_full_n_segments(ctx) {
             guard whisper_full_get_segment_no_speech_prob(ctx, index) < 0.6, let raw = whisper_full_get_segment_text(ctx, index) else { continue }
             let text = String(cString: raw).trimmingCharacters(in: .whitespacesAndNewlines)
-            if text.isEmpty || confidence(ctx, index) < minConfidence { continue }
-            let start = offset + Double(whisper_full_get_segment_t0(ctx, index)) / 100
-            let end = offset + Double(whisper_full_get_segment_t1(ctx, index)) / 100
+            if text.isEmpty || isSoundEffect(text) || confidence(ctx, index) < minConfidence { continue }
+            let (first, last) = spokenSpan(ctx, index)
+            let start = offset + Double(first) / 100
+            let end = offset + Double(last) / 100
             lines.append(TranscriptLine(start: start, end: end, speaker: speaker, text: text))
         }
-        return lines
+        return (lines, String(cString: whisper_lang_str(whisper_full_lang_id(ctx))))
     }
 }

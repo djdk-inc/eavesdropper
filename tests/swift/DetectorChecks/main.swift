@@ -327,5 +327,14 @@ let loop = (0..<4).map { TranscriptLine(start: Double($0), speaker: "Others", te
 expect(dropLoops(loop).map(\.text) == ["fine"], "loops: a long line repeated 3+ times is dropped")
 expect(dropLoops([TranscriptLine(start: 0, speaker: "Others", text: "응."), TranscriptLine(start: 1, speaker: "Others", text: "응."), TranscriptLine(start: 2, speaker: "Others", text: "응.")]).count == 3, "loops: short replies are kept")
 
+let late = [TranscriptLine(start: 61.1, end: 69.1, speaker: "You", text: "starts in silence")]
+let heard = [SpeechChunk(start: 66 * 16_000, end: 69 * 16_000)]
+let moved = snapToSpeech(late, chunks: heard)
+expect(moved.first?.start == 66 && moved.first?.end == 69, "snap: a line starts where speech starts, not at its window")
+expect(snapToSpeech(late, chunks: []) == late, "snap: no speech chunks leaves the line alone")
+
+expect(isSoundEffect("*door opens*") && isSoundEffect("[Music]") && isSoundEffect("(sniff)"), "effects: bracketed sounds are not speech")
+expect(!isSoundEffect("Okay, that works.") && !isSoundEffect("*"), "effects: ordinary speech is kept")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)
