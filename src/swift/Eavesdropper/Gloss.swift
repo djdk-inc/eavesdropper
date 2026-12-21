@@ -1,4 +1,5 @@
 import EavesdropperCore
+import FoundationModels
 import SwiftUI
 import Translation
 
@@ -46,19 +47,50 @@ func translateWords(_ words: [String], target: GlossTarget, each: @MainActor (St
     }
 }
 
-func glossCacheFile() -> URL? {
+func cacheFile(_ name: String) -> URL? {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-        .appendingPathComponent("Eavesdropper/glosses.json")
+        .appendingPathComponent("Eavesdropper/\(name)")
 }
 
-func loadGlossCache() -> [String: String] {
-    glossCacheFile().flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+func loadCache<T: Decodable>(_ name: String) -> T? {
+    cacheFile(name).flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode(T.self, from: $0) }
 }
 
-func saveGlossCache(_ glosses: [String: String]) {
-    guard let file = glossCacheFile(), let data = try? JSONEncoder().encode(glosses) else { return }
+func saveCache<T: Encodable>(_ value: T, _ name: String) {
+    guard let file = cacheFile(name), let data = try? JSONEncoder().encode(value) else { return }
     try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
     try? data.write(to: file, options: .atomic)
+}
+
+func lineGlossKey(_ line: TranscriptLine, _ target: GlossTarget) -> String {
+    "\(target.rawValue):\(line.text)"
+}
+
+func lineGlossModelReady() -> Bool {
+    if case .available = SystemLanguageModel.default.availability { return SystemLanguageModel.default.supportsLocale(Locale(identifier: "ko")) }
+    return false
+}
+
+func translateLine(_ text: String, with session: TranslationSession) async -> String {
+    (try? await session.translate(text).targetText) ?? ""
+}
+
+func alignLine(_ line: TranscriptLine, translation: String, target: GlossTarget) async -> [String]? {
+    let words = foreignWords(line, target: target).map(\.key)
+    let reader = target == .english ? "an English" : "a Korean"
+    let instructions = """
+    You gloss words of a sentence for \(reader) reader. The translation is given. For each listed word, answer with \
+    what that word means in this sentence, in 1 to 3 words, taken from the translation where you can. Answer with \
+    an empty meaning for a particle or ending that adds nothing. Output one line per word, in order: word = meaning. \
+    No other text.
+    """
+    let prompt = "Sentence: \(line.text)\nTranslation: \(translation)\nWords: \(words.joined(separator: ", "))"
+    for _ in 0..<2 {
+        if let answer = try? await LanguageModelSession(instructions: instructions).respond(to: prompt).content {
+            return alignGlosses(answer, words: words)
+        }
+    }
+    return nil
 }
 
 struct FlowLayout: Layout {
@@ -120,17 +152,29 @@ struct TranscriptRow: View {
     let line: TranscriptLine
     let target: GlossTarget?
     let glosses: [String: String]
+    let lineGloss: [String]?
+
+    private func glossText(_ words: [GlossWord]) -> [String?] {
+        var foreign = 0
+        return words.map { word in
+            guard word.foreign else { return nil }
+            defer { foreign += 1 }
+            if let lineGloss, foreign < lineGloss.count { return lineGloss[foreign] }
+            return glosses["\(target?.rawValue ?? ""):\(word.key)"]
+        }
+    }
 
     var body: some View {
         let words = glossWords(line, target: target)
         let annotated = words.contains { $0.foreign || $0.unsure }
         let glossed = words.contains(where: \.foreign)
+        let texts = glossText(words)
         HStack(alignment: .top, spacing: 8) {
             Text(transcriptStamp(line)).font(.body.monospaced()).foregroundStyle(.secondary).padding(.top, annotated && glossed ? 13 : 0)
             if annotated {
                 FlowLayout {
-                    ForEach(Array(words.enumerated()), id: \.offset) { _, word in
-                        WordCell(word: word, gloss: word.foreign ? glosses["\(target?.rawValue ?? ""):\(word.key)"] : nil, showGloss: glossed)
+                    ForEach(Array(words.enumerated()), id: \.offset) { index, word in
+                        WordCell(word: word, gloss: texts[index], showGloss: glossed)
                     }
                 }
             } else {

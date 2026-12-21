@@ -354,5 +354,11 @@ expect(glossWords(TranscriptLine(start: 0, speaker: "You", text: "We meet at 10 
 expect(glossKeys([flaggedLine, flaggedLine], target: .english) == ["그리고", "deadline은", "금요일이에요"], "FR-3: gloss: each foreign word is translated once")
 expect(glossWords(flaggedLine, target: .english).map(\.text).joined(separator: " ") == flaggedLine.text, "FR-3: gloss: the words rebuild the line, so nothing is lost")
 
+let aligned = alignGlosses("아이 = dear\n- 고마워요 = thank you\n아이 = kids\n주 요즘에 = these days\n일은 =\nnoise without a separator", words: ["아이", "고마워요", "아이", "일은", "요즘에", "봤지"])
+expect(aligned == ["dear", "thank you", "kids", "", "", ""], "FR-3: line gloss: words match the model's answer in order, a repeated word takes its own meaning, and missing or empty ones stay blank")
+expect(alignGlosses("보이네 = look at this very long meaning here", words: ["보이네"]) == ["look at this very"], "FR-3: line gloss: a long meaning is cut to four words so it fits above the word")
+expect(alignGlosses("deadline = deadline", words: ["deadline"]) == [""], "FR-3: line gloss: a meaning equal to the word is not shown")
+expect(foreignWords(flaggedLine, target: .english).map(\.key) == ["그리고", "deadline은", "금요일이에요"], "FR-3: line gloss: the words to gloss are the foreign ones, in order")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

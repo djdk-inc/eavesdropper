@@ -69,7 +69,7 @@ Quitting, updating or logging out mid-call saves the meeting; the next launch fi
 
 Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first; each lane starts collapsed. A page shows details, a Summary and a Transcript section; with video, also **Play Video** and **Show Files**.
 
-In a transcript that mixes Korean and English, the **Gloss** menu above it picks a target language (English by default, 한국어, or Off). Each word not in that language shows its translation in small type above it, like furigana, translated word by word on this Mac with Apple's Translation framework. A word is Korean if it contains Hangul and English if it is Latin letters, so `deadline은` counts as Korean. Without both language packs installed (System Settings › General › Language & Region › Translation Languages) no glosses show and the page says so. A word alone gets a plain dictionary-style meaning, not one fitted to its sentence (`비만` came out as "corpulence", not "only rain").
+In a transcript that mixes Korean and English, the **Gloss** menu above it picks a target language (English by default, 한국어, or Off). Each word not in that language shows its meaning in small type above it, like furigana. Each line is translated whole with Apple's Translation framework, then Apple's on-device model says which part of that translation each word stands for, so `비` is "raining" in a sentence about rain and not a bare dictionary entry. A word is Korean if it contains Hangul and English if it is Latin letters, so `deadline은` counts as Korean. It runs after the page opens, a line or so every 3 to 5 seconds from the top (a 10-minute call takes several minutes the first time), with a progress line, and is saved on this Mac so each line is glossed once. Without both language packs installed (System Settings › General › Language & Region › Translation Languages) no glosses show and the page says so. Without the on-device model, glosses fall back to one word at a time, which loses the sentence.
 
 ## 12. Privacy and permissions
 
@@ -127,7 +127,7 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - The target language defaults to English; Korean is selectable.
   - Words not in the target language carry a small gloss above them in the Transcripts window.
   - A word that cannot be translated on this Mac (no language pack) shows no gloss.
-  - Translation runs on this Mac only, with Apple's Translation framework.
+  - Translation runs on this Mac only, with Apple's Translation framework, and Apple's on-device model maps each word to its meaning in its sentence.
   - `notes.md`, the Drive copy and Copy Transcript stay plain text.
-- **Status:** done: the gloss rows are built and the logic checks pass. Translation was run on this Mac under the recorder's sandbox entitlements, and the Transcripts rows were rendered offscreen with real translations. The Transcripts window itself was not opened on screen.
+- **Status:** done: the gloss rows are built and the logic checks pass. Translation was run on this Mac under the recorder's sandbox entitlements, and the Transcripts rows were rendered offscreen with real sentence-level glosses. David's first look at the window found most words unglossed (the first version published nothing until every word was translated); that is fixed, and the window itself has not been re-checked on screen.
 - **Source:** David, 2026-12-20.

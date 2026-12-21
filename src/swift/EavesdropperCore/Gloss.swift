@@ -73,3 +73,22 @@ public func glossKeys(_ transcript: [TranscriptLine], target: GlossTarget) -> [S
         word.foreign && seen.insert(word.key).inserted ? word.key : nil
     }
 }
+
+public func foreignWords(_ line: TranscriptLine, target: GlossTarget) -> [GlossWord] {
+    glossWords(line, target: target).filter(\.foreign)
+}
+
+public func alignGlosses(_ output: String, words: [String], longest: Int = 4) -> [String] {
+    var entries = output.split(whereSeparator: \.isNewline).compactMap { raw -> (key: String, meaning: String)? in
+        let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "-*\u{2022} \t"))
+        guard let split = line.range(of: " = ") ?? line.range(of: "=") else { return nil }
+        return (wordKey(String(line[..<split.lowerBound])), String(line[split.upperBound...]).trimmingCharacters(in: .whitespaces))
+    }
+    return words.map { word in
+        guard let found = entries.firstIndex(where: { $0.key == word }) else { return "" }
+        let meaning = entries.remove(at: found).meaning
+        let kept = meaning.split(separator: " ").prefix(longest).joined(separator: " ")
+        return wordKey(kept) == word ? "" : kept
+    }
+}
+
