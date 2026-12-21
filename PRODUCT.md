@@ -109,6 +109,7 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
 - **Acceptance:**
   - Each speech segment gets its own detected language, so an English sentence in a Korean call is not dropped.
   - English words inside a Korean sentence stay in Latin letters, not Hangul phonetics.
+  - Korean words are written in Hangul, never romanized.
   - A Korean-only or English-only call transcribes as well as today.
   - Everything runs on this Mac with pinned, downloaded models; the recorder keeps no network entitlement.
   - Lines whose words the model is unsure of are flagged in the transcript.
