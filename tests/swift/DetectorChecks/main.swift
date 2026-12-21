@@ -360,5 +360,12 @@ expect(alignGlosses("보이네 = look at this very long meaning here", words: ["
 expect(alignGlosses("deadline = deadline", words: ["deadline"]) == [""], "FR-3: line gloss: a meaning equal to the word is not shown")
 expect(foreignWords(flaggedLine, target: .english).map(\.key) == ["그리고", "deadline은", "금요일이에요"], "FR-3: line gloss: the words to gloss are the foreign ones, in order")
 
+expect(alignGlosses("1. 아 = particle\n2. 먹었어 = ate\n3. 그 = (grammatical marker)\n4. 밥 = rice", words: ["아", "먹었어", "그", "밥"]) == ["", "ate", "", "rice"], "FR-3: line gloss: numbered answers parse, and a gloss that only names a particle or ending is dropped")
+expect(alignGlosses("1. 아픈데 = ill. Present.\n2. 밥 = rice (noun)", words: ["아픈데", "밥"]) == ["ill", "rice"], "FR-3: line gloss: a meaning stops at its first full stop or bracket")
+expect(alignGlosses("1. ah = wow\n2. 먹었어 = ate\n3. 그 = pronoun\n4. 밥 = noun phrase", words: ["아", "먹었어", "그", "밥"]) == ["wow", "ate", "", ""], "FR-3: line gloss: an answer is matched by its number, and a grammar label is not a gloss")
+expect(alignGlosses("1. 은 = -\n2. 밥 = rice\n3. 2 = 2", words: ["은", "밥", "x"]) == ["", "rice", ""], "FR-3: line gloss: a dash or a meaning with no letters is no gloss")
+expect(alignGlosses("1. 그래 - yes\n2. 은 - -\n3. 고기도: meat too", words: ["그래", "은", "고기도"]) == ["yes", "", "meat too"], "FR-3: line gloss: the model may separate a word from its meaning with a dash or a colon")
+expect(alignGlosses("1. 아픈데 = sick - it\n2. 섞어서 = it\n3. 아 = ah\n4. 볶아서 = stir-fry", words: ["아픈데", "섞어서", "아", "볶아서"]) == ["sick", "", "", "stir-fry"], "FR-3: line gloss: a function word or an interjection is no gloss, and a note after a dash is cut")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

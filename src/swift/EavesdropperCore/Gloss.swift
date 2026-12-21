@@ -79,16 +79,26 @@ public func foreignWords(_ line: TranscriptLine, target: GlossTarget) -> [GlossW
 }
 
 public func alignGlosses(_ output: String, words: [String], longest: Int = 4) -> [String] {
-    var entries = output.split(whereSeparator: \.isNewline).compactMap { raw -> (key: String, meaning: String)? in
-        let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "-*\u{2022} \t"))
-        guard let split = line.range(of: " = ") ?? line.range(of: "=") else { return nil }
-        return (wordKey(String(line[..<split.lowerBound])), String(line[split.upperBound...]).trimmingCharacters(in: .whitespaces))
+    var entries = output.split(whereSeparator: \.isNewline).compactMap { raw -> (number: Int?, key: String, meaning: String)? in
+        var line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "-*\u{2022} \t"))
+        var number: Int?
+        let digits = line.prefix(while: \.isNumber)
+        if !digits.isEmpty, let mark = line.dropFirst(digits.count).first, mark == "." || mark == ")" {
+            number = Int(digits)
+            line = String(line.dropFirst(digits.count + 1)).trimmingCharacters(in: .whitespaces)
+        }
+        guard let split = [" = ", "=", " - ", " \u{2013} ", " \u{2014} ", ": "].lazy.compactMap({ line.range(of: $0) }).first else { return nil }
+        return (number, wordKey(String(line[..<split.lowerBound])), String(line[split.upperBound...]).trimmingCharacters(in: .whitespaces))
     }
-    return words.map { word in
-        guard let found = entries.firstIndex(where: { $0.key == word }) else { return "" }
-        let meaning = entries.remove(at: found).meaning
+    let grammar = ["particle", "ending", "suffix", "marker", "none", "n/a", "grammatical", "pronoun", "noun", "verb", "adjective", "adverb", "phrase", "imperative", "tense", "conjunction", "honorific"]
+    return words.enumerated().map { index, word in
+        guard let found = entries.firstIndex(where: { $0.number == index + 1 }) ?? entries.firstIndex(where: { $0.number == nil && $0.key == word }) else { return "" }
+        let whole = entries.remove(at: found).meaning
+        let cut = whole.components(separatedBy: " - ")[0]
+        let meaning = String(cut.prefix { $0 != "." && $0 != ";" && $0 != "(" }).trimmingCharacters(in: .whitespaces)
         let kept = meaning.split(separator: " ").prefix(longest).joined(separator: " ")
-        return wordKey(kept) == word ? "" : kept
+        let filler: Set = ["it", "in", "on", "at", "of", "to", "and", "the", "a", "an", "ah", "oh", "uh", "um", "hmm"]
+        let isGrammar = filler.contains(kept.lowercased()) || kept.lowercased().split(whereSeparator: { !$0.isLetter }).contains { grammar.contains(String($0)) }
+        return wordKey(kept) == word || isGrammar || !kept.contains(where: \.isLetter) ? "" : kept
     }
 }
-
