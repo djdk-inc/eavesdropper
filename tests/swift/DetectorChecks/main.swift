@@ -312,7 +312,7 @@ func tone(_ seconds: Double, _ level: Float) -> [Float] {
 let quiet = [Float](repeating: 0, count: Int(1.5 * whisperRate))
 let sample = quiet + tone(2, 0.3) + quiet + tone(3, 0.3) + quiet
 let found = speechChunks(sample)
-expect(found.count == 2, "chunks: two bursts split by silence")
+expect(found.count == 2, "FR-2: chunks: two bursts split by silence, each detected on its own")
 expect(found.first.map { Double($0.start) / whisperRate > 1.2 && Double($0.end) / whisperRate < 3.9 } == true, "chunks: first burst keeps its padding")
 expect(speechChunks([Float](repeating: 0, count: 80_000)).isEmpty, "chunks: silence has none")
 let long = tone(70, 0.3)
@@ -320,7 +320,7 @@ expect(speechChunks(long).allSatisfy { Double($0.end - $0.start) / whisperRate <
 let near = [SpeechChunk(start: 0, end: 5 * 16_000), SpeechChunk(start: 10 * 16_000, end: 20 * 16_000), SpeechChunk(start: 40 * 16_000, end: 45 * 16_000)]
 expect(speechWindows(near) == [SpeechChunk(start: 0, end: 20 * 16_000), SpeechChunk(start: 40 * 16_000, end: 45 * 16_000)], "windows: chunks pack up to 28 s")
 let said = [TranscriptLine(start: 0, end: 4, speaker: "You", text: "hello")]
-expect(uncovered(near, by: said).map(\.start) == [10 * 16_000, 40 * 16_000], "gaps: speech with no text is found again")
+expect(uncovered(near, by: said).map(\.start) == [10 * 16_000, 40 * 16_000], "FR-2: gaps: speech with no text is found again, so a sentence is not dropped")
 expect(uncovered([SpeechChunk(start: 0, end: 16_000 / 2)], by: []).isEmpty, "gaps: blips shorter than 0.8 s are ignored")
 
 let loop = (0..<4).map { TranscriptLine(start: Double($0), speaker: "Others", text: "something that repeats") } + [TranscriptLine(start: 9, speaker: "Others", text: "fine")]
