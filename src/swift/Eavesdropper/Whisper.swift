@@ -1,5 +1,5 @@
 import AVFoundation
-import CWhisper
+import whisper
 import EavesdropperCore
 
 func whisperModelURL() -> URL? {

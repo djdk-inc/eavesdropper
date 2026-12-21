@@ -10,7 +10,6 @@ import typer
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
-from scripts import swift
 from scripts.build import version
 from tests.support.app import FIXTURE, LANES, ROOT, App, wait_for
 from tests.support.product import acceptance
@@ -66,11 +65,9 @@ class Run:
 
 
 def logic_checks() -> dict[str, bool]:
-    try:
-        out = swift.build(swift.CHECKS, "debug")
-    except swift.BuildError:
-        return {}
-    lines = subprocess.run([str(out / "DetectorChecks")], capture_output=True, text=True, check=False).stdout
+    subprocess.run(["make", "--no-print-directory", "checks"], cwd=ROOT, capture_output=True, check=False)
+    log = ROOT / ".build/debug/checks.log"
+    lines = log.read_text(encoding="utf-8") if log.is_file() else ""
     return {line[5:]: line.startswith("PASS") for line in lines.splitlines() if line[5:].startswith("FR-1: ")}
 
 

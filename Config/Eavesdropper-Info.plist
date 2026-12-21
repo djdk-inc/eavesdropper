@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>Eavesdropper</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.djdk.eavesdropper</string>
+	<key>CFBundleName</key>
+	<string>Eavesdropper</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>EavesdropperWhisperPrompt</key>
+	<string>회의에서 schedule하고 budget 얘기했어요. 다음 주까지 report를 send할게요. Let's review the launch plan, 그리고 deadline은 금요일이에요.</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Eavesdropper checks your browser tabs for a Meet or Zoom meeting.</string>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>Eavesdropper records the sound of Zoom, Meet and WhatsApp calls.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Eavesdropper records your side of Zoom, Meet and WhatsApp calls.</string>
+</dict>
+</plist>

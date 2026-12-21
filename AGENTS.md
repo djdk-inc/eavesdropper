@@ -14,9 +14,9 @@ The recorder (`src/swift/Eavesdropper`) is sandboxed with no network entitlement
 | `src/swift/Eavesdropper` | The recorder: capture, filming, transcription, diarization, menu bar, window |
 | `src/swift/EavesdropperCalendar` | The networked calendar helper |
 | `src/swift/fluidaudio.patch` | Our changes to upstream FluidAudio |
-| `scripts/inputs.py` | Downloads pinned inputs into `~/Library/Caches/Eavesdropper`, by sha256 |
-| `scripts/swift.py` | The one Swift build graph |
-| `scripts/build.py`, `scripts/gate.py` | `./build.sh`, and the pre-push gate |
+| `scripts/inputs.py` | Downloads pinned inputs (models, whisper framework, FluidAudio) into `~/Library/Caches/Eavesdropper`, by sha256 |
+| `Makefile`, `Config/` | The build: modules, flags, bundle, signing; Info.plists and entitlements |
+| `scripts/build.py`, `scripts/gate.py` | `./build.sh` (identity, verify, install, release), and the pre-push gate |
 | `tests/test_repo.py`, `tests/swift/`, `tests/e2e/` | Repo checks, Core logic checks, live tests on the installed app |
 
 ## Rules
@@ -41,9 +41,10 @@ The recorder (`src/swift/Eavesdropper`) is sandboxed with no network entitlement
 ```
 
 - Signing needs keychain trust settings the Claude sandbox hides: run `build`, `install` and `release` outside it.
-- First builds need `huggingface.co` and `codeload.github.com`; later builds run from the cache.
+- First builds need `huggingface.co`, `codeload.github.com` and `github.com` (the whisper framework); later builds run from the cache.
+- The build is `make` on the Command Line Tools, not Xcode. `DEVELOPER_DIR` defaults to `/Library/Developer/CommandLineTools`, so the pinned Swift is the one that builds whatever `xcode-select` says.
 - `git push` runs the gate (`.githooks/pre-push`). It never gets skipped; `main` moves only through `land`. Documents run nothing; `tests/e2e|support|fixtures` skip Swift; anything else runs everything, within `[tool.gate] full_seconds` (15 s), or `cold_seconds` while this worktree's clang module cache is empty.
-- Debug builds keep every module's outputs in `.build/debug/store`, keyed by fingerprint, so a revert or branch switch restores instead of recompiling. Caches stay in the worktree; none are shared.
+- Debug builds are incremental per module, by file timestamps; a module with any changed file recompiles whole. Caches stay in the worktree; none are shared.
 
 Live tests play sound and use the mic; some ask for a call. Kokoro voices download on first use.
 
@@ -58,4 +59,4 @@ The app binary's modes (`Eavesdropper.app/Contents/MacOS/Eavesdropper`): `--vers
 
 ## Releases
 
-`./build.sh release minor|patch` runs from a clean `main` equal to `origin/main`: gate, bump, two ad-hoc builds that must be byte-identical, verify, zip with SHA-256, tag, push, GitHub release. Ad-hoc on purpose: a certificate signature embeds its time, so only ad-hoc builds reproduce.
+`./build.sh release minor|patch` runs from a clean `main` equal to `origin/main`: gate, bump, build signed with the local identity, verify, zip with SHA-256, tag, push, GitHub release. Builds are not byte-identical: nobody else verifies this app's checksum.

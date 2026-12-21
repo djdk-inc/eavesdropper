@@ -140,3 +140,14 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 - The mixed-language prompt applies only to windows detected as Korean. On English audio it dropped whole sentences and wrote Korean lines (live test: 50% of words heard).
 - Line starts use DTW token timestamps, which need flash attention off (2.5× slower on this audio). Without them a window that began in room noise put a line 8.7 s early; whisper.cpp's cheaper timestamps also lost a repeated line. Slower in the background beats a transcript that misorders the two sides.
 - Loops (a line of 8+ characters repeated 3+ times in a track), sound-effect tags and segments under 0.35 mean token probability (0.6 for re-decoded gaps) are dropped.
+
+## The build moves into a Makefile (2026-12-21)
+
+`Makefile`, `Config/`, `scripts/build.py`, `scripts/inputs.py`
+
+- The Swift build graph, bundle assembly and signing were 900 lines of Python that re-implemented `make`: a dependency graph, parallel jobs, a fingerprint cache. They are now one `Makefile` on the Command Line Tools. Python keeps what `make` cannot: pinned downloads, the signing identity, isolation checks, install and release.
+- Xcode was evaluated and not adopted. It would add a 12 GB install and `xcodebuild`, which this app's needs (no asset catalogs, no precompiled shaders, no notarization) do not use, and SwiftPM's default build already fails on this Swift. `DEVELOPER_DIR` defaults to the Command Line Tools so an installed Xcode, or an unaccepted Xcode license, cannot change the pinned toolchain.
+- whisper.cpp is the upstream release xcframework, pinned by sha256 and embedded and signed as `Contents/Frameworks/whisper.framework`. It replaces the 20 files compiled by hand and the embedded-shader code. On the same real call the output was identical to the hand-built library (15 lines, 147 Hangul characters, 61 s). The framework also tries to load a Core ML encoder next to the model, fails and falls back; the log line is harmless.
+- Dropped: the fingerprint store that restored outputs after a branch switch (`make` rebuilds a module whose files changed), and byte-identical releases. The gate stays under budget without the first (cold 68 s of 150, warm 1.8 s of 15) and the second only matters when others verify a checksum. Releases are signed with the local identity, so macOS privacy grants carry over a reinstall.
+- Info.plists and entitlements are plain files in `Config/` instead of tables in `pyproject.toml`.
+

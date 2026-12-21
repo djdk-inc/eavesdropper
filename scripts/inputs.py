@@ -119,51 +119,30 @@ def whisper() -> Path:
 
 def unpack_whisper() -> Path:
     spec = tool("eavesdropper")["whisper"]
-    wanted = [*spec["headers"], *spec["sources"]]
-    key = hashlib.sha256(repr(sorted((k, repr(v)) for k, v in spec.items())).encode()).hexdigest()
     stamp = WHISPER / ".stamp"
-    if stamp.is_file() and stamp.read_text() == key:
-        return WHISPER
+    if stamp.is_file() and stamp.read_text() == spec["sha256"]:
+        return WHISPER / "whisper.framework"
     shutil.rmtree(WHISPER, ignore_errors=True)
-    internal = {
-        "ggml/src/ggml-impl.h",
-        "ggml/src/ggml-common.h",
-        "ggml/src/ggml-backend-impl.h",
-        "ggml/src/ggml-quants.h",
-        "ggml/src/ggml-threading.h",
-        "src/whisper-arch.h",
-    }
-    with tarfile.open(download(spec["url"], spec["sha256"])) as archive:
-        for member in archive.getmembers():
-            name = member.name.split("/", 1)[-1]
-            cpu_header = name.startswith("ggml/src/ggml-cpu/") and name.endswith((".h", ".hpp"))
-            metal = name.startswith("ggml/src/ggml-metal/") and name.endswith((".h", ".metal"))
-            keep = name in wanted or name in internal or cpu_header or metal
-            source = archive.extractfile(member) if member.isfile() and keep else None
-            if source is not None:
-                (WHISPER / name).parent.mkdir(parents=True, exist_ok=True)
-                (WHISPER / name).write_bytes(source.read())
-    include = WHISPER / "include"
-    include.mkdir(parents=True, exist_ok=True)
-    for header in spec["headers"]:
-        if WHISPER / header != include / Path(header).name:
-            shutil.copyfile(WHISPER / header, include / Path(header).name)
-    (include / "module.modulemap").write_text('module CWhisper {\n    header "whisper.h"\n    export *\n}\n')
-    embed_metal()
-    stamp.write_text(key)
-    return WHISPER
-
-
-def embed_metal() -> None:
-    common = (WHISPER / "ggml/src/ggml-common.h").read_text()
-    impl = (WHISPER / "ggml/src/ggml-metal/ggml-metal-impl.h").read_text()
-    source = (WHISPER / "ggml/src/ggml-metal/ggml-metal.metal").read_text()
-    merged = source.replace("__embed_ggml-common.h__\n", common + "\n", 1)
-    merged = merged.replace('#include "ggml-metal-impl.h"\n', impl + "\n", 1)
-    embedded = WHISPER / "ggml-metal-embed.metal"
-    embedded.write_text(merged)
-    assembly = (
-        ".section __DATA,__ggml_metallib\n.globl _ggml_metallib_start\n_ggml_metallib_start:\n"
-        f'.incbin "{embedded}"\n.globl _ggml_metallib_end\n_ggml_metallib_end:\n'
+    unpacked = WHISPER / "xcframework"
+    unpacked.mkdir(parents=True)
+    ditto = subprocess.run(
+        ["ditto", "-x", "-k", str(download(spec["url"], spec["sha256"])), str(unpacked)], check=False
     )
-    (WHISPER / "ggml-metal-embed.s").write_text(assembly)
+    if ditto.returncode != 0:
+        raise InputError(f"{spec['url']}: could not unpack")
+    (framework,) = unpacked.glob("*/whisper.xcframework/macos-*/whisper.framework")
+    subprocess.run(["ditto", str(framework), str(WHISPER / "whisper.framework")], check=True)
+    shutil.rmtree(unpacked)
+    stamp.write_text(spec["sha256"])
+    return WHISPER / "whisper.framework"
+
+
+def fetch_all(dest: Path) -> None:
+    models(dest / "DiarizerModels")
+    whisper_model(dest / "WhisperModel")
+    whisper()
+    fluidaudio()
+
+
+if __name__ == "__main__":
+    fetch_all(ROOT / ".build/inputs")
