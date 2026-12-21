@@ -102,7 +102,20 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
 - **Status:** done: offline checks pass, and David's real WhatsApp calls (2026-12-13, 2026-12-20) recorded with both sides of sound and `video.mov`. `tests/e2e/fr1.py` was not run.
 - **Source:** David, 2026-12-06.
 
-### FR-2: Gloss the non-target language in mixed transcripts
+### FR-2: Transcribe Korean and English mixed in one call
+
+- **Outcome:** A call where David switches between Korean and English, even mid-sentence, is transcribed in the language of each part: Hangul for Korean, Latin letters for English.
+- **Why:** The 2026-12-20 WhatsApp call came out as garbled English, so the transcript and summary were useless.
+- **Acceptance:**
+  - Each speech segment gets its own detected language, so an English sentence in a Korean call is not dropped.
+  - English words inside a Korean sentence stay in Latin letters, not Hangul phonetics.
+  - A Korean-only or English-only call transcribes as well as today.
+  - Everything runs on this Mac with pinned, downloaded models; the recorder keeps no network entitlement.
+  - Lines whose words the model is unsure of are flagged in the transcript.
+- **Status:** proposed. Prototyping with Whisper: splitting at pauses plus a mixed-language prompt recovers most English words, and some still drop.
+- **Source:** David, 2026-12-20.
+
+### FR-3: Gloss the non-target language in mixed transcripts
 
 - **Outcome:** In a transcript that mixes languages (Korean and English first), each word outside the target language shows its translation in the target language above it, like furigana.
 - **Why:** David speaks Korean and English in one sentence and wants to read a call in one language without losing the original words.
@@ -112,5 +125,5 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - A word that cannot be translated on this Mac (no language pack) shows no gloss.
   - Translation runs on this Mac only, with Apple's Translation framework.
   - `notes.md`, the Drive copy and Copy Transcript stay plain text.
-- **Status:** proposed. Needs mixed-language transcription first.
+- **Status:** proposed. Needs FR-2 first.
 - **Source:** David, 2026-12-20.
