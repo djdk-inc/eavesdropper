@@ -5,12 +5,14 @@ public struct TranscriptLine: Codable, Equatable, Sendable {
     public var end: TimeInterval?
     public var speaker: String
     public var text: String
+    public var unsure: [String]?
 
-    public init(start: TimeInterval, end: TimeInterval? = nil, speaker: String, text: String) {
+    public init(start: TimeInterval, end: TimeInterval? = nil, speaker: String, text: String, unsure: [String]? = nil) {
         self.start = start
         self.end = end
         self.speaker = speaker
         self.text = text
+        self.unsure = unsure
     }
 }
 
@@ -44,12 +46,14 @@ public struct Meeting: Codable, Identifiable, Sendable {
     }
 }
 
+public func transcriptStamp(_ line: TranscriptLine) -> String {
+    let t = Int(line.start)
+    let stamp = t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
+    return "[\(stamp)] \(line.speaker):"
+}
+
 public func transcriptText(_ transcript: [TranscriptLine]) -> String {
-    transcript.map { line in
-        let t = Int(line.start)
-        let stamp = t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%02d:%02d", t / 60, t % 60)
-        return "[\(stamp)] \(line.speaker): \(line.text)"
-    }.joined(separator: "\n")
+    transcript.map { "\(transcriptStamp($0)) \($0.text)" }.joined(separator: "\n")
 }
 
 public struct SpeakerTurn: Equatable, Sendable {

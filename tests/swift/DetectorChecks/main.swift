@@ -336,5 +336,23 @@ expect(snapToSpeech(late, chunks: []) == late, "snap: no speech chunks leaves th
 expect(isSoundEffect("*door opens*") && isSoundEffect("[Music]") && isSoundEffect("(sniff)"), "effects: bracketed sounds are not speech")
 expect(!isSoundEffect("Okay, that works.") && !isSoundEffect("*"), "effects: ordinary speech is kept")
 
+let word = { (text: String, p: Float) in WordToken(bytes: Array(text.utf8), probability: p) }
+expect(unsureWords([word(" Hello", 0.9), word(" wor", 0.3), word("ld", 0.9), word(".", 0.1)]) == ["world"], "FR-2: unsure: a word is as sure as its weakest token, and punctuation does not count")
+expect(unsureWords([word(" sure", 0.95), word(" fine", 0.6)]).isEmpty, "FR-2: unsure: confident words are not flagged")
+let split = Array("예산".utf8)
+expect(unsureWords([WordToken(bytes: [0x20] + split[0..<2], probability: 0.9), WordToken(bytes: Array(split[2...]), probability: 0.2)]) == ["예산"], "FR-2: unsure: a Korean word split inside a character is rebuilt and flagged")
+expect(unsureWords([word(" ", 0.1), word("...", 0.1)]).isEmpty, "FR-2: unsure: a stray punctuation token is not a word")
+let flaggedLine = TranscriptLine(start: 1, speaker: "You", text: "Let's review 그리고 deadline은 금요일이에요.", unsure: ["금요일이에요"])
+expect(transcriptText([flaggedLine]) == transcriptText([TranscriptLine(start: 1, speaker: "You", text: flaggedLine.text)]), "FR-2: unsure: the plain text, notes and Drive copy carry no flags")
+let oldJSON = Data(#"{"start":1,"speaker":"You","text":"hi"}"#.utf8)
+expect((try? JSONDecoder().decode(TranscriptLine.self, from: oldJSON))?.unsure == nil, "FR-2: unsure: a meeting saved before flags still loads")
+expect(glossWords(flaggedLine, target: nil).filter(\.unsure).map(\.key) == ["금요일이에요"], "FR-2: unsure: the flagged word is found again when the line is shown, despite punctuation")
+
+expect(glossWords(flaggedLine, target: .english).filter(\.foreign).map(\.key) == ["그리고", "deadline은", "금요일이에요"], "FR-3: gloss: with English as the target, Korean words are the ones glossed")
+expect(glossWords(flaggedLine, target: .korean).filter(\.foreign).map(\.key) == ["let's", "review"], "FR-3: gloss: with Korean as the target, English words are the ones glossed")
+expect(glossWords(TranscriptLine(start: 0, speaker: "You", text: "We meet at 10 on 2nd."), target: .english).allSatisfy { !$0.foreign }, "FR-3: gloss: an English line has nothing to gloss for an English target")
+expect(glossKeys([flaggedLine, flaggedLine], target: .english) == ["그리고", "deadline은", "금요일이에요"], "FR-3: gloss: each foreign word is translated once")
+expect(glossWords(flaggedLine, target: .english).map(\.text).joined(separator: " ") == flaggedLine.text, "FR-3: gloss: the words rebuild the line, so nothing is lost")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

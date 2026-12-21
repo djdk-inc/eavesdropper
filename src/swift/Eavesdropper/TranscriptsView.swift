@@ -10,6 +10,9 @@ final class MeetingList: ObservableObject {
     @Published var copied: Meeting.ID?
     @Published var summarizing: Set<Meeting.ID> = []
     @Published var summaryErrors: [Meeting.ID: String] = [:]
+    @Published var glosses: [String: String] = [:]
+    @Published var missingPack: GlossTarget?
+    private var glossTried = Set<String>()
     let store: MeetingStore
 
     init(store: MeetingStore) {
@@ -32,6 +35,18 @@ final class MeetingList: ObservableObject {
             summarizing.remove(meeting.id)
             reload()
         }
+    }
+
+    func gloss(_ transcript: [TranscriptLine], target: GlossTarget) async {
+        let keys = glossKeys(transcript, target: target).filter { !glossTried.contains("\(target.rawValue):\($0)") }
+        guard !keys.isEmpty else { return }
+        guard await glossPackInstalled(target) else {
+            missingPack = target
+            return
+        }
+        missingPack = nil
+        keys.forEach { glossTried.insert("\(target.rawValue):\($0)") }
+        for (word, gloss) in await translateWords(keys, target: target) { glosses["\(target.rawValue):\(word)"] = gloss }
     }
 
     func video(of meeting: Meeting) -> URL? { videoFile(store.folder(for: meeting.id)) }
@@ -122,6 +137,7 @@ struct TranscriptsView: View {
 struct MeetingDetail: View {
     let meeting: Meeting
     @ObservedObject var list: MeetingList
+    @AppStorage("glossTarget") private var glossChoice = GlossChoice.english.rawValue
 
     var body: some View {
         ScrollView { page }
@@ -221,9 +237,26 @@ struct MeetingDetail: View {
         }
     }
 
+    private var mixedLanguages: Bool {
+        let text = meeting.transcript.map(\.text).joined(separator: " ")
+        return hasHangul(text) && hasLatin(text)
+    }
+
+    private var choice: GlossChoice { GlossChoice(rawValue: glossChoice) ?? .english }
+
     @ViewBuilder
     private var transcript: some View {
-        Text("Transcript").font(.headline)
+        HStack {
+            Text("Transcript").font(.headline)
+            Spacer()
+            if mixedLanguages {
+                Picker("Gloss", selection: $glossChoice) {
+                    ForEach(GlossChoice.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.menu).fixedSize()
+                .help("Show a translation above each word that is not in this language")
+            }
+        }
         switch meeting.status {
         case .recording: Text("Recording…").foregroundStyle(.secondary)
         case .transcribing: Text("Transcribing…").foregroundStyle(.secondary)
@@ -231,9 +264,22 @@ struct MeetingDetail: View {
             if meeting.transcript.isEmpty {
                 Text("No speech found").foregroundStyle(.secondary)
             } else {
-                Text(transcriptText(meeting.transcript))
-                .font(.body.monospaced())
+                if let missing = list.missingPack, missing == choice.target {
+                    Text("Install Korean and English in System Settings › General › Language & Region › Translation Languages to see glosses.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if meeting.transcript.contains(where: { !($0.unsure ?? []).isEmpty }) {
+                    Text("Dotted words are ones the model was unsure of.").font(.caption).foregroundStyle(.secondary)
+                }
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(meeting.transcript.enumerated()), id: \.offset) { _, line in
+                        TranscriptRow(line: line, target: choice.target, glosses: list.glosses)
+                    }
+                }
                 .textSelection(.enabled)
+                .task(id: "\(meeting.id) \(meeting.transcript.count) \(glossChoice)") {
+                    if let target = choice.target { await list.gloss(meeting.transcript, target: target) }
+                }
             }
         }
     }

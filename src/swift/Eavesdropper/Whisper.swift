@@ -110,6 +110,15 @@ actor WhisperEngine {
         return count > 0 ? total / count : 0
     }
 
+    private func unsure(_ ctx: OpaquePointer, _ segment: Int32) -> [String] {
+        let eot = whisper_token_eot(ctx)
+        let tokens = (0..<whisper_full_n_tokens(ctx, segment)).compactMap { token -> WordToken? in
+            guard whisper_full_get_token_id(ctx, segment, token) < eot, let raw = whisper_full_get_token_text(ctx, segment, token) else { return nil }
+            return WordToken(bytes: Array(UnsafeBufferPointer(start: UnsafeRawPointer(raw).assumingMemoryBound(to: UInt8.self), count: strlen(raw))), probability: whisper_full_get_token_p(ctx, segment, token))
+        }
+        return unsureWords(tokens)
+    }
+
     private func decode(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float = 0.35) throws -> [TranscriptLine] {
         let plain = try decodeOnce(ctx, piece, offset: offset, speaker: speaker, prompt: "", minConfidence: minConfidence)
         guard plain.language == "ko", !prompt.isEmpty else { return plain.lines }
@@ -148,7 +157,8 @@ actor WhisperEngine {
             let (first, last) = spokenSpan(ctx, index)
             let start = offset + Double(first) / 100
             let end = offset + Double(last) / 100
-            lines.append(TranscriptLine(start: start, end: end, speaker: speaker, text: text))
+            let flagged = unsure(ctx, index)
+            lines.append(TranscriptLine(start: start, end: end, speaker: speaker, text: text, unsure: flagged.isEmpty ? nil : flagged))
         }
         return (lines, String(cString: whisper_lang_str(whisper_full_lang_id(ctx))))
     }

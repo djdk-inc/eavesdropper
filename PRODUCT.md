@@ -41,6 +41,7 @@ With Record Video on: ScreenCaptureKit, 15 fps, up to 1920 px wide, HEVC.
 
 - Transcribed on-device after the call with Whisper (`large-v3-turbo`, bundled in the app, no network). Speech is cut at pauses and packed into windows of up to 28 s; each window's language (Korean or English, or any other Whisper supports) is detected, then written in its own script: Hangul for Korean, Latin letters for English, including English words inside Korean sentences. Speech that comes back with no text is decoded again on its own. Line times come from the model's own word alignment, so both sides line up within a fraction of a second. Sound-effect tags like *music* and lines repeated three or more times are dropped. On the GPU, a 10-minute call takes ~3 to 6 minutes per side, in a short-lived helper process that exits afterwards, so the menu bar app's memory stays near its idle size (~15 to 25 MB). Without the bundled model it falls back to Apple's SpeechTranscriber (English only). Your mic is `You`; the call is split by voice into `Speaker 1`, `Speaker 2`, … (on-device diarization), or stays `Others` if that fails.
 - Labels are by voice, not name. Similar voices can merge: same-accent female voices often did in live tests. Without headphones, others' words can land under `You`.
+- Words the model was unsure of (under 50% token probability, the weakest token of the word) get a dotted orange underline in the Transcripts window, so a garbled place name or a loop-like hallucination stands out. The flags are saved in `meeting.json`; `notes.md`, the Drive copy and Copy Transcript stay plain text.
 - **Copy Transcript** copies `[mm:ss] Speaker: text` lines (`[h:mm:ss]` past an hour).
 
 ## 6. Titles from Google Calendar
@@ -67,6 +68,8 @@ Quitting, updating or logging out mid-call saves the meeting; the next launch fi
 ## 11. Transcripts window
 
 Menu → Show Recordings (a dot on the icon means recording). Meetings grouped by lane, newest first; each lane starts collapsed. A page shows details, a Summary and a Transcript section; with video, also **Play Video** and **Show Files**.
+
+In a transcript that mixes Korean and English, the **Gloss** menu above it picks a target language (English by default, 한국어, or Off). Each word not in that language shows its translation in small type above it, like furigana, translated word by word on this Mac with Apple's Translation framework. A word is Korean if it contains Hangul and English if it is Latin letters, so `deadline은` counts as Korean. Without both language packs installed (System Settings › General › Language & Region › Translation Languages) no glosses show and the page says so. A word alone gets a plain dictionary-style meaning, not one fitted to its sentence (`비만` came out as "corpulence", not "only rain").
 
 ## 12. Privacy and permissions
 
@@ -113,7 +116,7 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - A Korean-only or English-only call transcribes as well as today.
   - Everything runs on this Mac with pinned, downloaded models; the recorder keeps no network entitlement.
   - Lines whose words the model is unsure of are flagged in the transcript.
-- **Status:** in progress: Whisper `large-v3-turbo` is bundled and decodes per-window language (`cbb4ec8`). Not yet checked on a real mixed call, and flagging unsure words is not built. English words outside the prompt's style can still be lost.
+- **Status:** done: Whisper `large-v3-turbo` is bundled and decodes per-window language (`cbb4ec8`); unsure words are saved per line and underlined in the Transcripts window; offline checks pass. David's real WhatsApp calls (2026-12-13, 2026-12-20) re-transcribe to Hangul. Those calls are nearly all Korean, so mixing inside a sentence was only checked on synthetic speech, where English words outside the prompt's style can still be lost.
 - **Source:** David, 2026-12-20.
 
 ### FR-3: Gloss the non-target language in mixed transcripts
@@ -126,5 +129,5 @@ Agents take the lowest `proposed` FR, set it `in progress`, build it with a `FR-
   - A word that cannot be translated on this Mac (no language pack) shows no gloss.
   - Translation runs on this Mac only, with Apple's Translation framework.
   - `notes.md`, the Drive copy and Copy Transcript stay plain text.
-- **Status:** proposed. Needs FR-2 first.
+- **Status:** done: the gloss rows are built and the logic checks pass. Translation was run on this Mac under the recorder's sandbox entitlements, and the Transcripts rows were rendered offscreen with real translations. The Transcripts window itself was not opened on screen.
 - **Source:** David, 2026-12-20.

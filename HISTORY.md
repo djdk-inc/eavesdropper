@@ -151,3 +151,12 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 - Dropped: the fingerprint store that restored outputs after a branch switch (`make` rebuilds a module whose files changed), and byte-identical releases. The gate stays under budget without the first (cold 68 s of 150, warm 1.8 s of 15) and the second only matters when others verify a checksum. Releases are signed with the local identity, so macOS privacy grants carry over a reinstall.
 - Info.plists and entitlements are plain files in `Config/` instead of tables in `pyproject.toml`.
 
+## Unsure words and glosses (2026-12-21)
+
+`Gloss.swift` (Core and app), `Whisper.swift`, `TranscriptsView.swift`
+
+- An unsure word is one whose weakest token has under 50% probability. Whisper tokens can split a Korean character across two tokens, so words are rebuilt from bytes before they are judged; punctuation tokens do not count. On the 2026-12-13 call this flagged the garbled `Á átula` and the misheard place names `시아트에` and `벤커버트`.
+- Flags live on `TranscriptLine.unsure` (optional, so older meetings still load). `transcriptText` ignores them: summaries, `notes.md` and the Drive copy are unchanged.
+- Glosses use `TranslationSession(installedSource:target:)`, which needs no on-screen prompt and works under the recorder's sandbox with no network entitlement. Words are translated one at a time, batched 100 per call, and cached for the session. The pair is chosen by script (Hangul or Latin), not by a language detector, which is unreliable on one word.
+- Translating a word alone loses its sentence: `비와` became "Rain and", `비만` "corpulence". Translating the line and aligning words back would fit better and was left out.
+
