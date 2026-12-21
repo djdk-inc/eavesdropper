@@ -19,6 +19,10 @@ func whisperPrompt() -> String {
     Bundle.main.object(forInfoDictionaryKey: "EavesdropperWhisperPrompt") as? String ?? ""
 }
 
+func whisperLanguages() -> [String] {
+    Bundle.main.object(forInfoDictionaryKey: "EavesdropperWhisperLanguages") as? [String] ?? ["en"]
+}
+
 func loadSamples(_ file: URL) throws -> [Float] {
     let source = try AVAudioFile(forReading: file)
     guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: whisperRate, channels: 1, interleaved: false),
@@ -110,14 +114,26 @@ actor WhisperEngine {
         return count > 0 ? total / count : 0
     }
 
+    private func unsure(_ ctx: OpaquePointer, _ segment: Int32) -> [String] {
+        let eot = whisper_token_eot(ctx)
+        let tokens = (0..<whisper_full_n_tokens(ctx, segment)).compactMap { token -> WordToken? in
+            guard whisper_full_get_token_id(ctx, segment, token) < eot, let raw = whisper_full_get_token_text(ctx, segment, token) else { return nil }
+            return WordToken(bytes: Array(UnsafeBufferPointer(start: UnsafeRawPointer(raw).assumingMemoryBound(to: UInt8.self), count: strlen(raw))), probability: whisper_full_get_token_p(ctx, segment, token))
+        }
+        return unsureWords(tokens)
+    }
+
     private func decode(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float = 0.35) throws -> [TranscriptLine] {
         let plain = try decodeOnce(ctx, piece, offset: offset, speaker: speaker, prompt: "", minConfidence: minConfidence)
+        guard whisperLanguages().contains(plain.language) else {
+            return try decodeOnce(ctx, piece, offset: offset, speaker: speaker, prompt: "", minConfidence: minConfidence, language: "en").lines
+        }
         guard plain.language == "ko", !prompt.isEmpty else { return plain.lines }
         let prompted = try decodeOnce(ctx, piece, offset: offset, speaker: speaker, prompt: prompt, minConfidence: minConfidence)
         return prompted.lines.isEmpty ? plain.lines : prompted.lines
     }
 
-    private func decodeOnce(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float) throws -> (lines: [TranscriptLine], language: String) {
+    private func decodeOnce(_ ctx: OpaquePointer, _ piece: [Float], offset: Double, speaker: String, prompt: String, minConfidence: Float, language forced: String = "auto") throws -> (lines: [TranscriptLine], language: String) {
         var params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY)
         params.n_threads = whisperThreads()
         params.print_progress = false
@@ -130,7 +146,7 @@ actor WhisperEngine {
         params.no_speech_thold = 0.6
         params.suppress_blank = true
         params.token_timestamps = true
-        let status: Int32 = "auto".withCString { language in
+        let status: Int32 = forced.withCString { language in
             prompt.withCString { initial in
                 params.language = language
                 params.initial_prompt = initial
@@ -143,12 +159,13 @@ actor WhisperEngine {
         var lines = [TranscriptLine]()
         for index in 0..<whisper_full_n_segments(ctx) {
             guard whisper_full_get_segment_no_speech_prob(ctx, index) < 0.6, let raw = whisper_full_get_segment_text(ctx, index) else { continue }
-            let text = String(cString: raw).trimmingCharacters(in: .whitespacesAndNewlines)
+            let text = String(cString: raw).replacingOccurrences(of: "\u{FFFD}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
             if text.isEmpty || isSoundEffect(text) || confidence(ctx, index) < minConfidence { continue }
             let (first, last) = spokenSpan(ctx, index)
             let start = offset + Double(first) / 100
             let end = offset + Double(last) / 100
-            lines.append(TranscriptLine(start: start, end: end, speaker: speaker, text: text))
+            let flagged = unsure(ctx, index)
+            lines.append(TranscriptLine(start: start, end: end, speaker: speaker, text: text, unsure: flagged.isEmpty ? nil : flagged))
         }
         return (lines, String(cString: whisper_lang_str(whisper_full_lang_id(ctx))))
     }

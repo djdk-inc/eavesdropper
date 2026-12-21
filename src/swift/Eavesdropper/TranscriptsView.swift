@@ -1,6 +1,7 @@
 import AppKit
 import EavesdropperCore
 import SwiftUI
+import Translation
 
 @MainActor
 final class MeetingList: ObservableObject {
@@ -10,6 +11,11 @@ final class MeetingList: ObservableObject {
     @Published var copied: Meeting.ID?
     @Published var summarizing: Set<Meeting.ID> = []
     @Published var summaryErrors: [Meeting.ID: String] = [:]
+    @Published var glosses: [String: String] = loadCache("glosses.json") ?? [:]
+    @Published var lineGlosses: [String: [String]] = loadCache("line-glosses.json") ?? [:]
+    @Published var glossByLine = true
+    @Published var missingPack: GlossTarget?
+    @Published var glossRemaining = 0
     let store: MeetingStore
 
     init(store: MeetingStore) {
@@ -32,6 +38,63 @@ final class MeetingList: ObservableObject {
             summarizing.remove(meeting.id)
             reload()
         }
+    }
+
+    func gloss(_ transcript: [TranscriptLine], target: GlossTarget) async {
+        guard await glossPackInstalled(target) else {
+            missingPack = target
+            return
+        }
+        missingPack = nil
+        glossByLine = lineGlossModelReady()
+        if glossByLine { await glossLines(transcript, target: target) } else { await glossEachWord(transcript, target: target) }
+    }
+
+    private func glossLines(_ transcript: [TranscriptLine], target: GlossTarget) async {
+        let todo = transcript.filter { !foreignWords($0, target: target).isEmpty && lineGlosses[lineGlossKey($0, target)] == nil }
+        guard !todo.isEmpty else { return }
+        glossRemaining = todo.count
+        defer {
+            glossRemaining = 0
+            saveCache(lineGlosses, "line-glosses.json")
+        }
+        let languages = glossLanguages(target)
+        let translator = TranslationSession(installedSource: languages.from, target: languages.to)
+        var next = Task { await translateLine(todo[0].text, with: translator) }
+        for (index, line) in todo.enumerated() {
+            let translation = await next.value
+            if index + 1 < todo.count {
+                let following = todo[index + 1].text
+                next = Task { await translateLine(following, with: translator) }
+            }
+            if Task.isCancelled { return }
+            if let aligned = await alignLine(line, translation: translation, target: target) {
+                lineGlosses[lineGlossKey(line, target)] = aligned
+            }
+            glossRemaining = todo.count - index - 1
+            if index % 10 == 9 { saveCache(lineGlosses, "line-glosses.json") }
+        }
+    }
+
+    private func glossEachWord(_ transcript: [TranscriptLine], target: GlossTarget) async {
+        let keys = glossKeys(transcript, target: target).filter { glosses["\(target.rawValue):\($0)"] == nil }
+        guard !keys.isEmpty else { return }
+        glossRemaining = keys.count
+        var pending = [String: String]()
+        var done = 0
+        let flush = { [self] in
+            glosses.merge(pending) { $1 }
+            pending = [:]
+            glossRemaining = max(0, keys.count - done)
+        }
+        await translateWords(keys, target: target) { word, gloss in
+            pending["\(target.rawValue):\(word)"] = gloss
+            done += 1
+            if pending.count >= 10 { flush() }
+        }
+        flush()
+        glossRemaining = 0
+        saveCache(glosses, "glosses.json")
     }
 
     func video(of meeting: Meeting) -> URL? { videoFile(store.folder(for: meeting.id)) }
@@ -122,6 +185,7 @@ struct TranscriptsView: View {
 struct MeetingDetail: View {
     let meeting: Meeting
     @ObservedObject var list: MeetingList
+    @AppStorage("glossTarget") private var glossChoice = GlossChoice.english.rawValue
 
     var body: some View {
         ScrollView { page }
@@ -221,9 +285,26 @@ struct MeetingDetail: View {
         }
     }
 
+    private var mixedLanguages: Bool {
+        let text = meeting.transcript.map(\.text).joined(separator: " ")
+        return hasHangul(text) && hasLatin(text)
+    }
+
+    private var choice: GlossChoice { GlossChoice(rawValue: glossChoice) ?? .english }
+
     @ViewBuilder
     private var transcript: some View {
-        Text("Transcript").font(.headline)
+        HStack {
+            Text("Transcript").font(.headline)
+            Spacer()
+            if mixedLanguages {
+                Picker("Gloss", selection: $glossChoice) {
+                    ForEach(GlossChoice.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
+                }
+                .pickerStyle(.menu).fixedSize()
+                .help("Show a translation above each word that is not in this language")
+            }
+        }
         switch meeting.status {
         case .recording: Text("Recording…").foregroundStyle(.secondary)
         case .transcribing: Text("Transcribing…").foregroundStyle(.secondary)
@@ -231,9 +312,31 @@ struct MeetingDetail: View {
             if meeting.transcript.isEmpty {
                 Text("No speech found").foregroundStyle(.secondary)
             } else {
-                Text(transcriptText(meeting.transcript))
-                .font(.body.monospaced())
+                if list.glossRemaining > 0, choice.target != nil {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Glossing \(list.glossRemaining) \(list.glossByLine ? "lines" : "words") on this Mac…").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if let missing = list.missingPack, missing == choice.target {
+                    Text("Install Korean and English in System Settings › General › Language & Region › Translation Languages to see glosses.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                if !list.glossByLine, choice.target != nil {
+                    Text("Glosses are word by word: the on-device model is not available for sentences.").font(.caption).foregroundStyle(.secondary)
+                }
+                if meeting.transcript.contains(where: { !($0.unsure ?? []).isEmpty }) {
+                    Text("Dotted words are ones the model was unsure of.").font(.caption).foregroundStyle(.secondary)
+                }
+                LazyVStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(meeting.transcript.enumerated()), id: \.offset) { _, line in
+                        TranscriptRow(line: line, target: choice.target, glosses: list.glosses, lineGloss: choice.target.flatMap { list.lineGlosses[lineGlossKey(line, $0)] })
+                    }
+                }
                 .textSelection(.enabled)
+                .task(id: "\(meeting.id) \(meeting.transcript.count) \(glossChoice)") {
+                    if let target = choice.target { await list.gloss(meeting.transcript, target: target) }
+                }
             }
         }
     }
