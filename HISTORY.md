@@ -108,3 +108,24 @@ Why the code is the way it is. The code has no comments; reasons live here, one 
 - Start Listening became the Local lane (first in Lanes) with the same Record Calls and Record Video switches; Start Recording honors both, so video-only works. `CallRecorder(audio:)` skips mic and call capture when Record Calls is off.
 - The Drive folder for Local stays `Start Listening` so earlier recordings keep one folder.
 - The icon is drawn for 18 pt at 2x and checked at real pixel size: details drawn at 16x zoom (eyes, smile) blurred in the menu bar, so shapes are bold and few.
+
+## Mixed Korean and English transcripts (2026-12-20)
+
+`Whisper.swift`, `Chunks.swift`, `scripts/swift.py`, `scripts/inputs.py`
+
+- SpeechTranscriber takes one locale per run and its Korean model never installs from a binary: a real Korean call came out as garbled English. Whisper detects language per window and writes each in its own script.
+- whisper.cpp 1.8.2 and `ggml-large-v3-turbo-q5_0` (574 MB) are pinned by sha256 and downloaded at build like the diarizer models. CPU with Accelerate only: Metal needs a shader build the graph lacks, and the CPU runs 90 s of audio in ~30 s, enough for work done after the call. `swift.py` got a `native` module kind that compiles each C and C++ file in parallel into one static library.
+- Short chunks cost a full 30 s encoder pass each (90 s of audio took 518 s as 30 chunks), so chunks are packed into windows of up to 28 s. A pause-split chunk Whisper returns nothing for is decoded alone: a lone English sentence between Korean ones was dropped otherwise.
+- Prompting with a mixed-language sample (`EavesdropperWhisperPrompt`, from `pyproject.toml`) keeps English words in Latin letters; without it Whisper omits them or writes Hangul phonetics. Words outside the prompt's style can still be lost.
+- 6 threads (performance cores minus 2): more made it slower.
+- Compiled at `-O3` in debug builds too: at `-O1` ggml ran 10 times slower.
+
+## Whisper on Metal, in a child process (2026-12-21)
+
+`Whisper.swift`, `Transcriber.swift`, `Chunks.swift`, `scripts/swift.py`
+
+- Metal (embedded shader, compiled on first use, ~8 s) took 90 s of audio from 78 s to 6 s. whisper.cpp's Objective-C files must compile without ARC: they manage memory by hand.
+- Releasing the model in-process left 215 MB resident (Metal and CoreML runtimes keep caches), against 15 MB idle. Each track's transcription and diarization now runs in a child `--transcribe --json`, one after the other, and exits. The menu app peaks at ~38 MB while recording and returns to ~24 MB.
+- The mixed-language prompt applies only to windows detected as Korean. On English audio it dropped whole sentences and wrote Korean lines (live test: 50% of words heard).
+- Line starts use DTW token timestamps, which need flash attention off (2.5× slower on this audio). Without them a window that began in room noise put a line 8.7 s early; whisper.cpp's cheaper timestamps also lost a repeated line. Slower in the background beats a transcript that misorders the two sides.
+- Loops (a line of 8+ characters repeated 3+ times in a track), sound-effect tags and segments under 0.35 mean token probability (0.6 for re-decoded gaps) are dropped.

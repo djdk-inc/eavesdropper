@@ -306,5 +306,35 @@ var busy = rang
 busy.status = .transcribing
 expect(!isUnspoken(busy), "a call still transcribing is kept")
 
+func tone(_ seconds: Double, _ level: Float) -> [Float] {
+    (0..<Int(seconds * whisperRate)).map { level * sin(Float($0) * 0.3) }
+}
+let quiet = [Float](repeating: 0, count: Int(1.5 * whisperRate))
+let sample = quiet + tone(2, 0.3) + quiet + tone(3, 0.3) + quiet
+let found = speechChunks(sample)
+expect(found.count == 2, "chunks: two bursts split by silence")
+expect(found.first.map { Double($0.start) / whisperRate > 1.2 && Double($0.end) / whisperRate < 3.9 } == true, "chunks: first burst keeps its padding")
+expect(speechChunks([Float](repeating: 0, count: 80_000)).isEmpty, "chunks: silence has none")
+let long = tone(70, 0.3)
+expect(speechChunks(long).allSatisfy { Double($0.end - $0.start) / whisperRate <= 28.1 }, "chunks: nothing longer than 28 s")
+let near = [SpeechChunk(start: 0, end: 5 * 16_000), SpeechChunk(start: 10 * 16_000, end: 20 * 16_000), SpeechChunk(start: 40 * 16_000, end: 45 * 16_000)]
+expect(speechWindows(near) == [SpeechChunk(start: 0, end: 20 * 16_000), SpeechChunk(start: 40 * 16_000, end: 45 * 16_000)], "windows: chunks pack up to 28 s")
+let said = [TranscriptLine(start: 0, end: 4, speaker: "You", text: "hello")]
+expect(uncovered(near, by: said).map(\.start) == [10 * 16_000, 40 * 16_000], "gaps: speech with no text is found again")
+expect(uncovered([SpeechChunk(start: 0, end: 16_000 / 2)], by: []).isEmpty, "gaps: blips shorter than 0.8 s are ignored")
+
+let loop = (0..<4).map { TranscriptLine(start: Double($0), speaker: "Others", text: "something that repeats") } + [TranscriptLine(start: 9, speaker: "Others", text: "fine")]
+expect(dropLoops(loop).map(\.text) == ["fine"], "loops: a long line repeated 3+ times is dropped")
+expect(dropLoops([TranscriptLine(start: 0, speaker: "Others", text: "응."), TranscriptLine(start: 1, speaker: "Others", text: "응."), TranscriptLine(start: 2, speaker: "Others", text: "응.")]).count == 3, "loops: short replies are kept")
+
+let late = [TranscriptLine(start: 61.1, end: 69.1, speaker: "You", text: "starts in silence")]
+let heard = [SpeechChunk(start: 66 * 16_000, end: 69 * 16_000)]
+let moved = snapToSpeech(late, chunks: heard)
+expect(moved.first?.start == 66 && moved.first?.end == 69, "snap: a line starts where speech starts, not at its window")
+expect(snapToSpeech(late, chunks: []) == late, "snap: no speech chunks leaves the line alone")
+
+expect(isSoundEffect("*door opens*") && isSoundEffect("[Music]") && isSoundEffect("(sniff)"), "effects: bracketed sounds are not speech")
+expect(!isSoundEffect("Okay, that works.") && !isSoundEffect("*"), "effects: ordinary speech is kept")
+
 print(failures == 0 ? "all checks passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

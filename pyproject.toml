@@ -53,6 +53,28 @@ drop = ["Sources/FluidAudio/Diarizer/Core/DiarizerManager.swift", "Sources/Fluid
 move = { "Sources/FluidAudio/ASR/Parakeet/SlidingWindow/TDT/Decoder/BlasIndex.swift" = "Sources/FluidAudio/Shared/Math/BlasIndex.swift" }
 patch = "src/swift/fluidaudio.patch"
 
+[tool.eavesdropper.whisper]
+url = "https://codeload.github.com/ggml-org/whisper.cpp/tar.gz/refs/tags/v1.8.2"
+sha256 = "bcee25589bb8052d9e155369f6759a05729a2022d2a8085c1aa4345108523077"
+version = "1.8.2"
+ggml_version = "0.9.4"
+headers = ["include/whisper.h", "ggml/include/ggml.h", "ggml/include/ggml-alloc.h", "ggml/include/ggml-backend.h", "ggml/include/ggml-cpu.h", "ggml/include/ggml-cpp.h","ggml/include/ggml-opt.h", "ggml/include/ggml-metal.h", "ggml/include/gguf.h"]
+sources = [
+  "ggml/src/ggml.c", "ggml/src/ggml-alloc.c", "ggml/src/ggml-quants.c", "ggml/src/ggml.cpp", "ggml/src/gguf.cpp",
+  "ggml/src/ggml-backend.cpp", "ggml/src/ggml-backend-reg.cpp", "ggml/src/ggml-opt.cpp", "ggml/src/ggml-threading.cpp",
+  "ggml/src/ggml-cpu/ggml-cpu.c", "ggml/src/ggml-cpu/quants.c", "ggml/src/ggml-cpu/ggml-cpu.cpp", "ggml/src/ggml-cpu/binary-ops.cpp",
+  "ggml/src/ggml-cpu/ops.cpp", "ggml/src/ggml-cpu/repack.cpp", "ggml/src/ggml-cpu/traits.cpp", "ggml/src/ggml-cpu/unary-ops.cpp",
+  "ggml/src/ggml-cpu/vec.cpp", "ggml/src/ggml-cpu/llamafile/sgemm.cpp", "ggml/src/ggml-cpu/arch/arm/cpu-feats.cpp",
+  "ggml/src/ggml-cpu/arch/arm/quants.c", "ggml/src/ggml-cpu/arch/arm/repack.cpp", "src/whisper.cpp",
+  "ggml/src/ggml-metal/ggml-metal.cpp", "ggml/src/ggml-metal/ggml-metal-common.cpp", "ggml/src/ggml-metal/ggml-metal-device.cpp",
+  "ggml/src/ggml-metal/ggml-metal-ops.cpp", "ggml/src/ggml-metal/ggml-metal-context.m", "ggml/src/ggml-metal/ggml-metal-device.m",
+  "ggml-metal-embed.s",
+]
+
+[tool.eavesdropper.whisper.model]
+url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-large-v3-turbo-q5_0.bin"
+sha256 = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+
 [tool.eavesdropper.recorder]
 CFBundleIdentifier = "com.djdk.eavesdropper"
 CFBundleName = "Eavesdropper"
@@ -62,6 +84,7 @@ LSUIElement = true
 NSMicrophoneUsageDescription = "Eavesdropper records your side of Zoom, Meet and WhatsApp calls."
 NSAudioCaptureUsageDescription = "Eavesdropper records the sound of Zoom, Meet and WhatsApp calls."
 NSAppleEventsUsageDescription = "Eavesdropper checks your browser tabs for a Meet or Zoom meeting."
+EavesdropperWhisperPrompt = "회의에서 schedule하고 budget 얘기했어요. 다음 주까지 report를 send할게요. Let's review the launch plan, 그리고 deadline은 금요일이에요."
 
 [tool.eavesdropper.entitlements]
 "com.apple.security.app-sandbox" = true

@@ -54,7 +54,7 @@ uv run python tests/e2e/listen.py --rounds 3       # generated meetings through 
 uv run python tests/e2e/fr1.py --whatsapp --meet   # every FR-1 acceptance line
 ```
 
-The app binary's modes (`Eavesdropper.app/Contents/MacOS/Eavesdropper`): `--version`, `--probe`, `--meetings`, `--inspect <id|newest>`, `--control start|stop`, `--lane <lane> <record|video> <on|off|default>`, `--listen-for <s> [--video]`, `--recover`, `--finish <id>`, `--delete <id>`, `--transcribe <file|-> [--speakers]`, `--summarize < meeting.json`, `--calendar [url] [--whatsapp]`, `--network-selftest`. Anything else starting `--` exits 2.
+The app binary's modes (`Eavesdropper.app/Contents/MacOS/Eavesdropper`): `--version`, `--probe`, `--meetings`, `--inspect <id|newest>`, `--control start|stop`, `--lane <lane> <record|video> <on|off|default>`, `--listen-for <s> [--video]`, `--recover`, `--finish <id>`, `--retranscribe <id>`, `--delete <id>`, `--transcribe <file|-> [--speakers] [--json] [--as <label>]`, `--summarize < meeting.json`, `--calendar [url] [--whatsapp]`, `--network-selftest`. Anything else starting `--` exits 2. The menu app runs each track's transcription as a child `--transcribe --json`, so Whisper, Metal and diarizer memory returns to the system when it exits.
 
 ## Releases
 
