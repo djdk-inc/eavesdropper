@@ -10,6 +10,11 @@
 	<string>Eavesdropper</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>EavesdropperWhisperLanguages</key>
+	<array>
+		<string>ko</string>
+		<string>en</string>
+	</array>
 	<key>EavesdropperWhisperPrompt</key>
 	<string>회의에서 schedule하고 budget 얘기했어요. 다음 주까지 report를 send할게요. Let's review the launch plan, 그리고 deadline은 금요일이에요.</string>
 	<key>LSUIElement</key>

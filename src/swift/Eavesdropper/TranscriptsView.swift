@@ -10,9 +10,9 @@ final class MeetingList: ObservableObject {
     @Published var copied: Meeting.ID?
     @Published var summarizing: Set<Meeting.ID> = []
     @Published var summaryErrors: [Meeting.ID: String] = [:]
-    @Published var glosses: [String: String] = [:]
+    @Published var glosses: [String: String] = loadGlossCache()
     @Published var missingPack: GlossTarget?
-    private var glossTried = Set<String>()
+    @Published var glossRemaining = 0
     let store: MeetingStore
 
     init(store: MeetingStore) {
@@ -38,15 +38,29 @@ final class MeetingList: ObservableObject {
     }
 
     func gloss(_ transcript: [TranscriptLine], target: GlossTarget) async {
-        let keys = glossKeys(transcript, target: target).filter { !glossTried.contains("\(target.rawValue):\($0)") }
+        let keys = glossKeys(transcript, target: target).filter { glosses["\(target.rawValue):\($0)"] == nil }
         guard !keys.isEmpty else { return }
         guard await glossPackInstalled(target) else {
             missingPack = target
             return
         }
         missingPack = nil
-        keys.forEach { glossTried.insert("\(target.rawValue):\($0)") }
-        for (word, gloss) in await translateWords(keys, target: target) { glosses["\(target.rawValue):\(word)"] = gloss }
+        glossRemaining = keys.count
+        var pending = [String: String]()
+        var done = 0
+        let flush = { [self] in
+            glosses.merge(pending) { $1 }
+            pending = [:]
+            glossRemaining = max(0, keys.count - done)
+        }
+        await translateWords(keys, target: target) { word, gloss in
+            pending["\(target.rawValue):\(word)"] = gloss
+            done += 1
+            if pending.count >= 10 { flush() }
+        }
+        flush()
+        glossRemaining = 0
+        saveGlossCache(glosses)
     }
 
     func video(of meeting: Meeting) -> URL? { videoFile(store.folder(for: meeting.id)) }
@@ -264,6 +278,12 @@ struct MeetingDetail: View {
             if meeting.transcript.isEmpty {
                 Text("No speech found").foregroundStyle(.secondary)
             } else {
+                if list.glossRemaining > 0, choice.target != nil {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Translating \(list.glossRemaining) words on this Mac…").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 if let missing = list.missingPack, missing == choice.target {
                     Text("Install Korean and English in System Settings › General › Language & Region › Translation Languages to see glosses.")
                         .font(.caption).foregroundStyle(.secondary)

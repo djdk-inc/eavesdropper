@@ -32,18 +32,33 @@ func glossPackInstalled(_ target: GlossTarget) async -> Bool {
     return await LanguageAvailability().status(from: languages.from, to: languages.to) == .installed
 }
 
-func translateWords(_ words: [String], target: GlossTarget) async -> [String: String] {
+func translateWords(_ words: [String], target: GlossTarget, each: @MainActor (String, String) -> Void) async {
     let languages = glossLanguages(target)
     let session = TranslationSession(installedSource: languages.from, target: languages.to)
-    var found = [String: String]()
-    for start in stride(from: 0, to: words.count, by: 100) {
-        let batch = Array(words[start..<min(start + 100, words.count)])
-        guard let responses = try? await session.translations(from: batch.map { .init(sourceText: $0) }) else { continue }
-        for response in responses where wordKey(response.targetText) != wordKey(response.sourceText) {
-            found[response.sourceText] = response.targetText
+    let requests = words.map { TranslationSession.Request(sourceText: $0, clientIdentifier: $0) }
+    do {
+        for try await response in session.translate(batch: requests) {
+            let same = wordKey(response.targetText) == wordKey(response.sourceText)
+            await each(response.sourceText, same ? "" : response.targetText)
         }
+    } catch {
+        return
     }
-    return found
+}
+
+func glossCacheFile() -> URL? {
+    FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("Eavesdropper/glosses.json")
+}
+
+func loadGlossCache() -> [String: String] {
+    glossCacheFile().flatMap { try? Data(contentsOf: $0) }.flatMap { try? JSONDecoder().decode([String: String].self, from: $0) } ?? [:]
+}
+
+func saveGlossCache(_ glosses: [String: String]) {
+    guard let file = glossCacheFile(), let data = try? JSONEncoder().encode(glosses) else { return }
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try? data.write(to: file, options: .atomic)
 }
 
 struct FlowLayout: Layout {
