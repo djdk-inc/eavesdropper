@@ -9,7 +9,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts import swift
 from scripts.inputs import ROOT, tool
 
 LOG_DIR = ROOT / "work" / "gate"
@@ -143,8 +142,13 @@ def execute(step: Step) -> Result:
     return Result(step, code, seconds, log)
 
 
+def module_cache_warm() -> bool:
+    folder = ROOT / ".build/debug/ModuleCache"
+    return folder.is_dir() and any(folder.iterdir())
+
+
 def budget(plan: Plan) -> tuple[str, float]:
-    name = "full_seconds" if SWIFT not in plan.steps or swift.module_cache_warm() else "cold_seconds"
+    name = "full_seconds" if SWIFT not in plan.steps or module_cache_warm() else "cold_seconds"
     return f"gate.{name}", float(tool("gate")[name])
 
 
