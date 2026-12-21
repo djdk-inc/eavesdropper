@@ -3,6 +3,10 @@ import FoundationModels
 import SwiftUI
 import Translation
 
+func glossEnabled() -> Bool {
+    Bundle.main.object(forInfoDictionaryKey: "EavesdropperGloss") as? Bool ?? false
+}
+
 enum GlossChoice: String, CaseIterable {
     case english, korean, off
 

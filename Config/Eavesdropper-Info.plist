@@ -10,6 +10,8 @@
 	<string>Eavesdropper</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
+	<key>EavesdropperGloss</key>
+	<false/>
 	<key>EavesdropperWhisperLanguages</key>
 	<array>
 		<string>ko</string>

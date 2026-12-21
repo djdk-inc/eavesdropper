@@ -290,14 +290,14 @@ struct MeetingDetail: View {
         return hasHangul(text) && hasLatin(text)
     }
 
-    private var choice: GlossChoice { GlossChoice(rawValue: glossChoice) ?? .english }
+    private var choice: GlossChoice { glossEnabled() ? GlossChoice(rawValue: glossChoice) ?? .english : .off }
 
     @ViewBuilder
     private var transcript: some View {
         HStack {
             Text("Transcript").font(.headline)
             Spacer()
-            if mixedLanguages {
+            if glossEnabled(), mixedLanguages {
                 Picker("Gloss", selection: $glossChoice) {
                     ForEach(GlossChoice.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }
