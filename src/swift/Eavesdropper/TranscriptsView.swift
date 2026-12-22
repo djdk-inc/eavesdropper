@@ -12,7 +12,7 @@ final class MeetingList: ObservableObject {
     @Published var summarizing: Set<Meeting.ID> = []
     @Published var summaryErrors: [Meeting.ID: String] = [:]
     @Published var glosses: [String: String] = loadCache("glosses.json") ?? [:]
-    @Published var lineGlosses: [String: [String]] = loadCache("line-glosses.json") ?? [:]
+    @Published var lineGlosses: [String: [String]] = loadCache("line-glosses-2.json") ?? [:]
     @Published var glossByLine = true
     @Published var missingPack: GlossTarget?
     @Published var glossRemaining = 0
@@ -56,7 +56,7 @@ final class MeetingList: ObservableObject {
         glossRemaining = todo.count
         defer {
             glossRemaining = 0
-            saveCache(lineGlosses, "line-glosses.json")
+            saveCache(lineGlosses, "line-glosses-2.json")
         }
         let languages = glossLanguages(target)
         let translator = TranslationSession(installedSource: languages.from, target: languages.to)
@@ -72,7 +72,7 @@ final class MeetingList: ObservableObject {
                 lineGlosses[lineGlossKey(line, target)] = aligned
             }
             glossRemaining = todo.count - index - 1
-            if index % 10 == 9 { saveCache(lineGlosses, "line-glosses.json") }
+            if index % 10 == 9 { saveCache(lineGlosses, "line-glosses-2.json") }
         }
     }
 
@@ -290,14 +290,14 @@ struct MeetingDetail: View {
         return hasHangul(text) && hasLatin(text)
     }
 
-    private var choice: GlossChoice { GlossChoice(rawValue: glossChoice) ?? .english }
+    private var choice: GlossChoice { glossEnabled() ? GlossChoice(rawValue: glossChoice) ?? .english : .off }
 
     @ViewBuilder
     private var transcript: some View {
         HStack {
             Text("Transcript").font(.headline)
             Spacer()
-            if mixedLanguages {
+            if glossEnabled(), mixedLanguages {
                 Picker("Gloss", selection: $glossChoice) {
                     ForEach(GlossChoice.allCases, id: \.self) { Text($0.label).tag($0.rawValue) }
                 }

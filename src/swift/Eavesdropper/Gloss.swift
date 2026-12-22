@@ -3,6 +3,10 @@ import FoundationModels
 import SwiftUI
 import Translation
 
+func glossEnabled() -> Bool {
+    Bundle.main.object(forInfoDictionaryKey: "EavesdropperGloss") as? Bool ?? false
+}
+
 enum GlossChoice: String, CaseIterable {
     case english, korean, off
 
@@ -79,12 +83,14 @@ func alignLine(_ line: TranscriptLine, translation: String, target: GlossTarget)
     let words = foreignWords(line, target: target).map(\.key)
     let reader = target == .english ? "an English" : "a Korean"
     let instructions = """
-    You gloss words of a sentence for \(reader) reader. The translation is given. For each listed word, answer with \
-    what that word means in this sentence, in 1 to 3 words, taken from the translation where you can. Answer with \
-    an empty meaning for a particle or ending that adds nothing. Output one line per word, in order: word = meaning. \
-    No other text.
+    You help \(reader) reader understand a sentence word by word. The translation is given. For each numbered word, \
+    write the English word or two that it stands for in this sentence, copied from the translation where you can, in \
+    the form the sentence uses. Never write a part of speech or a grammar term. For a particle, an ending, a filler \
+    or a connective write a single dash as the meaning. Output exactly one line per word, in order: \
+    number. word = meaning
     """
-    let prompt = "Sentence: \(line.text)\nTranslation: \(translation)\nWords: \(words.joined(separator: ", "))"
+    let listed = words.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "\n")
+    let prompt = "Sentence: \(line.text)\nTranslation: \(translation)\nWords:\n\(listed)"
     for _ in 0..<2 {
         if let answer = try? await LanguageModelSession(instructions: instructions).respond(to: prompt).content {
             return alignGlosses(answer, words: words)
