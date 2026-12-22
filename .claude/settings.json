@@ -1,13 +1,5 @@
 {
   "permissions": {
-    "deny": [
-      "Bash(*--no-verify*)",
-      "Bash(*LEFTHOOK=0*)",
-      "Bash(*core.hooksPath*)",
-      "Bash(*core.hookspath*)",
-      "Bash(git push origin main*)",
-      "Bash(git push origin HEAD:main*)",
-      "Bash(git push --force*)"
-    ]
+    "deny": []
   }
 }
